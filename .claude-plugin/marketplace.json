@@ -1,0 +1,13 @@
+{
+  "name": "yang-skill",
+  "owner": {
+    "name": "ImYangJiaJun"
+  },
+  "plugins": [
+    {
+      "name": "yang-skill",
+      "source": "./",
+      "description": "yang-base 系项目（yang-base / yang-db / yang-runtime）的架构降熵、可执行门禁、Worker 生命周期与 OpenAPI 强类型契约规范"
+    }
+  ]
+}

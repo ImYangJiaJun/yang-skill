@@ -1,0 +1,19 @@
+{
+  "name": "yang-skill",
+  "version": "1.0.0",
+  "description": "yang-base 系项目架构规范与渐进降熵指南：代际分流、单向依赖、可执行门禁、Worker 生命周期、OpenAPI 强类型契约。",
+  "author": {
+    "name": "ImYangJiaJun"
+  },
+  "homepage": "https://github.com/ImYangJiaJun/yang-skill",
+  "repository": "https://github.com/ImYangJiaJun/yang-skill",
+  "license": "MIT",
+  "keywords": [
+    "architecture",
+    "refactoring",
+    "rust",
+    "yang-base",
+    "openapi",
+    "code-review"
+  ]
+}
