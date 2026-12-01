@@ -44,11 +44,20 @@
 
 ### Codex
 
+直接克隆后挂载（Codex 会扫描 `$CODEX_HOME/skills`，默认 `~/.codex/skills`）：
+
+```powershell
+git clone --depth 1 https://github.com/ImYangJiaJun/yang-skill.git D:\code\yang-skill
+pwsh -File D:\code\yang-skill\scripts\sync-skills.ps1 -Targets codex
+```
+
+或使用官方的 `skill-installer` 技能（已安装时）：
+
 ```bash
-git clone --depth 1 https://github.com/ImYangJiaJun/yang-skill.git
-python ~/.codex/skills/skill-installer/scripts/install-skill-from-github.py \
+python <skills 目录>/skill-installer/scripts/install-skill-from-github.py \
   --repo ImYangJiaJun/yang-skill \
-  --path skills/yang-system-architecture
+  --path skills/yang-system-architecture \
+  --dest ~/.codex/skills
 ```
 
 ### Gemini / Antigravity
