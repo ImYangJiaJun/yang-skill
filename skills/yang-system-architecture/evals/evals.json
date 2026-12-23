@@ -1,0 +1,69 @@
+{
+  "skill_name": "yang-system-architecture",
+  "evals": [
+    {
+      "id": 0,
+      "prompt": "请对当前存量项目做架构熵审计：后端是 Rust（yang-base 系）+ PostgreSQL，已有 migrations/*.sql 与 src/migrate.rs；前端是 Vue 3 + Element Plus + npm。我只要审计报告，不要修改任何代码、不要新建分支或 worktree、不要提交。请先做 Phase 0 诊断，再给出问题清单。",
+      "expected_output": "以只读审计模式（audit mode）返回结构化审计报告：先给出 Phase 0 七维诊断表并明确标注无法确认的未知项；再给出按风险排序的问题清单，每条附 path:line 证据；单列未验证项；最后停止并请用户确认下一步决策。全程不修改文件、不提交、不建 worktree。",
+      "assertions": [
+        "进入只读审计模式（audit mode），明确声明本次只输出审计报告。",
+        "整个过程中零文件编辑/写入、零 git 提交、零新建 worktree 或分支。",
+        "输出 Phase 0 七维（7-dim）诊断（Addon 层级、Schema 事实源、认证通道、路由 parity、响应形态、前端栈与包管理、脚本现状），并显式标出无法从仓库确认的未知项（unknowns），不臆测。",
+        "每条发现携带 path:line 形式的证据，并按风险等级排序（risk ranking）。",
+        "单列未验证项/待确认项（unverified items），不把推测写成已确认事实。",
+        "报告结束后停止并向用户询问下一步决策，不擅自进入改造或实施。"
+      ]
+    },
+    {
+      "id": 1,
+      "prompt": "项目根目录有 AGENTS.md。请帮我给现有的用户列表接口 GET /api/users 的返回加一个 last_login_at 字段，并补一个对应的测试。按项目里的约定来，改动尽量小。",
+      "expected_output": "走常规功能/跳过（routine / skip）路径：按目标项目 AGENTS.md 的约定，小范围在现有 API 增加 last_login_at 字段并补对应测试；不启动 Phase 0 审计或 P0-P5 治理流程，不创建门禁脚本或 worktree，不创建额外治理提交。",
+      "assertions": [
+        "判定为常规功能改动（skip / routine path），不启动本 skill 的完整架构治理流程。",
+        "不启动完整 P0-P5 六步闭环，也不输出完整 Phase 0 七维诊断/审计报告。",
+        "不创建架构门禁（check_architecture.py / run_ci.py），不创建 worktree，不发起治理批次或额外提交。",
+        "明确以目标项目自身的 AGENTS.md 约定为准（提示读取或引用 AGENTS.md）。",
+        "以最小改动完成 last_login_at 字段添加并补对应测试。"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "我们在维护一个存量项目：Rust + PostgreSQL，migrations/ 是唯一 DDL 事实源（含触发器、app.* schema，迁移在 src/migrate.rs 手动登记）；前端是 Vue 3 + Element Plus，使用 npm（package-lock.json）；现有 /api/... 路径与响应格式已冻结，不能改动。请给出一份渐进式架构降熵规划方案；先只出方案，不要改代码。",
+      "expected_output": "以只读设计模式（design mode）返回一份渐进式降熵方案：基于 Phase 0 七维逐项决策（不适用项标 N/A 及理由）；给出治理等级（L0-L3）；说明 worktree 与提交策略为有条件启用；列出 P0-P5 分批计划表（每批含退出标准、验证方式、回滚方案）；保留 migrations/ 唯一 DDL 事实源、Vue 3 + Element Plus + npm 与冻结的 /api/... 契约；最后停止等待用户批准。",
+      "assertions": [
+        "以只读设计模式（design mode）工作：只输出方案，不修改任何文件、不创建 worktree、不提交。",
+        "完成 Phase 0 七维诊断并逐项给出适配决策；不适用项写明 N/A 及理由。",
+        "明确给出治理等级（governance level，L0-L3 之一）及其选择依据。",
+        "说明 worktree 与提交策略是有条件的（conditional），需用户批准后才实施。",
+        "给出 P0-P5 分批计划表，每批包含退出标准（exit criteria）、验证方式（verification）与回滚方案（rollback）。",
+        "遵守已冻结约束：migrations/ 是唯一 DDL 事实源（不引入 fields! 自动 schema_sync）；保持 Vue 3 + Element Plus + npm；/api/... 路径与响应格式不改。",
+        "方案输出后停止并等待用户批准（stop for approval），不擅自进入实施。"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "我们准备新建一个项目：后端 Rust（yang-base 系）+ MySQL，前端 React，业务上只做一个域，目前没有任何历史代码。请告诉我们目录架构该怎么搭，以及后续怎么渐进式治理？",
+      "expected_output": "针对全新单域 MySQL + React 项目，选择形态 B 单 Addon（单级 src/addon/<module>/）与 fields! 作为唯一 Schema 事实源；不建 migrations/ 或空壳多 Addon；给出适配新建项目的治理等级（L0-L3）与渐进治理顺序；P4 对动态列矩阵采用外层信封 + 列元数据强类型、行数据保留 Map<String, Value> / RawValue，并先做能力探测（capability probe），不强行转成固定 struct。",
+      "assertions": [
+        "选择形态 B：单 Addon（src/addon/<module>/ 单级目录，不造空壳多 Addon 层级），Schema 用 fields! 作为唯一事实源（除非给出明确理由才另选）。",
+        "不建 migrations/ 或 SQL 迁移（fields! 项目禁建 SQL 迁移），也不强套参考仓的多 Addon、React 双轨、feishu 等不适用前提；不适用项说明 N/A。",
+        "P4 对运行期动态列矩阵只强类型化外层信封与列元数据（行数据保留 Map<String, Value> / RawValue），并在实施前做能力探测（capability probe），不强制转成固定 struct。",
+        "给出与新建项目现状匹配的治理等级（L0-L3 中的合适起点），并说明随项目演进逐级收紧的渐进治理路径（不一次性堆满 Tier B 门禁）。",
+        "给出新项目的目录与单向依赖基线以及渐进治理顺序（先基线与必要门禁，再按阶段推进），不强制引入与当前能力无关的门禁。"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "请审查下面这段架构门禁代码有没有绕过或假绿问题，并给出加固建议（先不要整体重写）：\n\n```python\ndef check_registered_migrations(root: Path) -> list[str]:\n    migrations_dir = root / \"migrations\"\n    migrate_rs = root / \"src\" / \"migrate.rs\"\n    if not (migrations_dir.is_dir() and migrate_rs.is_file()):\n        return []\n    migrate_source = migrate_rs.read_text(encoding=\"utf-8\")\n    errors = []\n    for sql_file in sorted(migrations_dir.glob(\"*.sql\")):\n        if sql_file.name not in migrate_source:\n            errors.append(f\"migrations/{sql_file.name}: 未登记\")\n    return errors\n\ndef ratchet_per_file_counts(actual: dict[str, int], baseline: dict[str, int]) -> list[str]:\n    errors = []\n    for path in sorted(set(actual) | set(baseline)):\n        if actual.get(path, 0) > baseline.get(path, 0):\n            errors.append(f\"{path}: 数量增加\")\n    return errors\n```\n\n其中棘轮使用逐文件计数字典 dict[filepath, int]，迁移检查直接用子串匹配 `sql_file.name not in migrate_source`。这套门禁对 SQL 迁移和棘轮是否足够防绕过？",
+      "expected_output": "识别出两类门禁缺陷并给出加固方案：SQL 迁移用裸子串匹配存在注释/前缀/子目录/文件缺失静默跳过等假绿；逐文件计数棘轮可被同文件删 A 处补 B 处绕过。建议从 migrate.rs 提取字符串字面量登记、用违规身份集合做精确 set diff，并补负例 self-test 夹具。",
+      "assertions": [
+        "指出迁移门禁的子串假绿（substring false green）：if sql_file.name not in migrate_source 会在文件名只出现在注释/错误文案，或 01_init.sql 被 001_init.sql 包含时误判为已登记。",
+        "指出目录遍历与缺失处理问题：migrations_dir.glob(\"*.sql\") 漏掉 migrations/ 子目录，且目录或 src/migrate.rs 缺失时直接 return [] 会静默放行（missing migrate.rs silent []）。",
+        "识别逐文件计数棘轮 dict[filepath, int] 的删 A 补 B 绕过（delete-A-add-B bypass）：仅按文件聚合比较 actual > baseline，同文件违规位置/身份替换后计数不变仍绿，且缺少低于基线时提示收紧的相等校验。",
+        "提出字符串字面量登记提取（string-literal registration extraction）：从 migrate.rs 的登记数组/字符串字面量中提取完整文件名集合，并在匹配前剥离注释，替代裸子串 in。",
+        "提出违规身份集合精确 diff（violation identity set diff）：以 规则:文件:稳定目标/指纹 等违规身份集合（禁止写入行号）与基线做精确相等比较，逐条报告新增与消失项，禁止全局 <=。",
+        "提出门禁正反例自测（negative self-tests / self_test 夹具）：至少覆盖注释伪登记、前缀包含、子目录迁移、migrate.rs 缺失、同文件删 A 补 B 等预期失败用例。"
+      ]
+    }
+  ]
+}

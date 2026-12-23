@@ -1,0 +1,91 @@
+name: Skill feedback
+description: 上报 yang-skill 自身的误报/漏报、脚本错误、规则或模板冲突、旧仓适配缺失等问题
+title: "[skill-feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **请勿在本 issue 中包含目标项目名称、绝对路径、源码片段、日志、凭据/Token、邮箱或业务数据。**
+        本表单仅用于反馈 Skill 自身问题（规则误报/漏报、门禁/校验/同步脚本错误、规则/模板/参考冲突、旧仓适配指引缺失、模板缺口、用户纠正等），
+        不要上报目标项目的架构债务、普通业务 Bug 或依赖/环境问题。
+        `skill_feedback.py` 上报前会自动脱敏，但请仍按最小必要原则填写。
+  - type: dropdown
+    id: category
+    attributes:
+      label: 问题类别
+      options:
+        - false_positive
+        - false_negative
+        - script_error
+        - doc_conflict
+        - legacy_mapping
+        - template_gap
+        - user_correction
+        - other
+    validations:
+      required: true
+  - type: input
+    id: skill-version
+    attributes:
+      label: Skill 版本
+      description: 见 `.claude-plugin/plugin.json` 或插件列表
+      placeholder: "1.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 运行模式
+      options:
+        - audit
+        - design
+        - implement
+        - verify
+        - skip
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: 症状摘要
+      description: 用一两句话描述 Skill 自身暴露的问题（脱敏）
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+      description: 按 Skill 规则/模板应得到什么结果（脱敏）
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+      description: 实际发生了什么（脱敏，不要粘贴源码或日志原文）
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Skill 仓库证据
+      description: 仅填写 yang-skill 仓库内相对路径（可带行号），如 skills/yang-system-architecture/references/gate-patterns.md:54；禁止绝对路径与目标项目路径
+      placeholder: "skills/yang-system-architecture/SKILL.md:47"
+    validations:
+      required: false
+  - type: input
+    id: target-profile
+    attributes:
+      label: 目标项目画像（可选，白名单字段）
+      description: 仅允许 backend/db/frontend/package_manager/legacy，逗号分隔；不要填写项目名或路径
+      placeholder: "backend=yang-base,db=postgresql,frontend=vue3,package_manager=npm,legacy=true"
+    validations:
+      required: false
+  - type: checkboxes
+    id: sanitization
+    attributes:
+      label: 脱敏确认
+      options:
+        - label: 我已确认以上内容不含目标项目名称、绝对路径、源码片段、日志、凭据/Token、邮箱或业务数据
+          required: true

@@ -1,7 +1,7 @@
 {
   "name": "yang-skill",
-  "version": "1.0.0",
-  "description": "yang-base 系项目架构规范与渐进降熵指南：代际分流、单向依赖、可执行门禁、Worker 生命周期、OpenAPI 强类型契约。",
+  "version": "1.2.0",
+  "description": "yang-base 系项目架构治理与渐进降熵指南：入口模式与治理强度 L0–L3、代际分流、单向依赖、可执行门禁、Worker 生命周期与 OpenAPI 强类型契约。",
   "author": {
     "name": "ImYangJiaJun"
   },
@@ -10,10 +10,14 @@
   "license": "MIT",
   "keywords": [
     "architecture",
+    "architecture-governance",
     "refactoring",
     "rust",
     "yang-base",
     "openapi",
+    "vue",
+    "postgresql",
+    "mysql",
     "code-review"
   ]
 }

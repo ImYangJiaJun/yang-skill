@@ -1,6 +1,6 @@
 ---
 name: yang-system-architecture
-description: Use when auditing architecture entropy, decomposing monolith modules or store files, building enforceable architecture gates, unifying worker/state/error boundaries, or introducing OpenAPI typed contracts in backend and frontend projects built on yang-base, yang-db, or yang-runtime (including legacy PostgreSQL/MySQL and React/Vue repositories). Skip for routine feature additions or single-point bugfixes covered by the project's AGENTS.md.
+description: Use when auditing architecture entropy, decomposing monolith modules or store files, building enforceable architecture gates, unifying worker/state/error boundaries, or introducing OpenAPI typed contracts in backend/frontend projects built on yang-base, yang-db, or yang-runtime (incl. legacy PostgreSQL/MySQL and React/Vue repos); also triggers on 架构太乱、模块耦合、技术债、降熵重构、门禁/棘轮建设、Worker 生命周期、前后端强类型契约. Skip for routine feature additions or single-point bugfixes covered by the project's AGENTS.md.
 metadata:
   short-description: yang-base 同系项目架构降熵、门禁建设与渐进迁移规范
 ---
@@ -10,6 +10,84 @@ metadata:
 核心原则：**单一事实来源（SSOT）、规范唯一实现、深模块、单向低耦合、删除优于累积、规范机械化强制、外部契约严格等价。**
 
 **违反规则的字面要求，等同于违反规则的精神。** 严禁将示例仓的特定业务概念或历史包袱生搬硬套到异构项目；动刀前必须先完成第 1 节的代际分流诊断。
+
+---
+
+## 0. 入口：先选模式与治理强度
+
+**只读授权声明**：使用本 Skill 不授予对目标项目的任何写权限。audit / design / verify 模式禁止修改目标项目文件、执行 `git commit` 或新建 git worktree；用户未明确要求改动时，一律按 audit 或 design 处理。唯一例外是第 0.6 节经授权的 Skill 自反馈：只允许写入本机用户反馈队列，并向本 Skill 仓库（`ImYangJiaJun/yang-skill`）提交脱敏 issue，不构成对目标项目的写授权。
+
+### 0.1 模式选择
+
+| 模式 | 适用请求 | 允许动作 | 交付物 | 退出条件 |
+|---|---|---|---|---|
+| **audit**（默认） | 「看看架构有没有问题」「盘点技术债」 | 只读检索、运行只读命令与只读门禁；不改文件、不提交、不建 worktree | 审计报告（[references/deliverable-templates.md](references/deliverable-templates.md) §1） | 七维诊断、发现清单与用户决策项齐全；无需治理时明确写出「保持现状」 |
+| **design** | 「给个重构方案」「规划门禁建设」 | 只读调研 + 方案设计；不落代码 | 迁移计划（[references/deliverable-templates.md](references/deliverable-templates.md) §2） | 批次计划、等价性证明矩阵、风险与待决策项齐备，待用户确认 |
+| **implement** | 用户明确要求「按方案改」 | 在授权范围内按第 4 节 P0–P5 执行，并遵守阶段门禁 | 代码变更 + 阶段证据 + 验收复核（模板 §2 / §3） | P0–P5 全部有状态与证据，或明确标记 blocked 待决策 |
+| **verify** | 「复核一下改完没有」「验收」 | 只读重跑门禁、测试、快照与变异核验 | 验收复核报告（[references/deliverable-templates.md](references/deliverable-templates.md) §3） | 每条门禁/证明均有状态与实际输出 |
+| **skip** | 常规功能新增、单点 bugfix，或目标仓 `AGENTS.md` 已覆盖 | 不启用本 Skill | 一行说明退出 | 明确告知不适用原因 |
+
+### 0.2 治理强度
+
+| 强度 | 典型范围 | 默认动作 |
+|---|---|---|
+| **L0 只读观察** | 想先了解现状、技术债盘点 | 仅 audit：七维诊断 + 发现清单，不改代码 |
+| **L1 局部修复** | 单点正确性缺口、少量明显违规 | 只修授权范围内问题，必要时补最小回归测试，不铺开门禁体系 |
+| **L2 建门禁+分批治理** | 多模块耦合、反复回潮的历史违规 | 先落裁剪版 Tier A/B 门禁与精确棘轮，再按 P0–P5 分批清理 |
+| **L3 全量重构或契约贯通** | 架构债务深，需统一运行期边界或 OpenAPI 强类型契约 | 完整 P0–P5 闭环 + 等价性证明 + 独立对抗复核 |
+
+原则：**选能解决问题的最低强度，不需要治理时明确什么都不做**，不得为了显得有产出而制造重构。
+
+### 0.3 冲突时的权威顺序
+
+用户当前明确指令 > 目标项目 `AGENTS.md` / `CLAUDE.md` / 既有 parity 契约 > 本 Skill > 参考仓 `yang-system`。仍无法判定时停下来询问用户。
+
+### 0.4 必须停下来征得确认的情形
+
+- 只读模式（audit / design / verify）下产生写文件、提交或新建 worktree 的冲动；
+- 首次启用第 0.6 节 Skill 自反馈的自动提交（需用户授权一次并持久化，之后不再重复询问）；
+- 改动超出用户授权的范围或文件清单；
+- Phase 0 某维度处于混合态/无法判定，或需要改动冻结的对外契约；
+- 需要放宽棘轮/门禁基线，或跨框架重写前端；
+- 同一验证连续失败 3 次（熔断 → 先诊断根因，不得继续重试堆改）；
+- 缺少工具链、权限或网络导致无法完成验证；
+- 命中第 5.2 节红线，需要用户做取舍决策。
+
+### 0.5 状态用语
+
+| 状态 | 含义 |
+|---|---|
+| `passed` | 已执行且达到预期 |
+| `failed` | 已执行但未达到预期 |
+| `blocked` | 因缺权限/工具/信息/待决策而无法执行 |
+| `N/A` | 不适用于本项目或本维度，必须写明原因 |
+| `skipped` | 本阶段/本轮主动跳过，必须写明原因与补做条件 |
+| `pending` | 尚未执行（已排期或等待前置条件），必须写明前置条件或责任批次 |
+| `passed-with-risk` | 已执行并记录残留风险与豁免（登记见模板 §4） |
+
+### 0.6 运行期自反馈与自我进化（仅限 Skill 自身问题）
+
+使用本 Skill 暴露出的 **Skill 自身缺陷**必须当场沉淀，不等待用户提醒。**只反馈 Skill 自身问题**：目标项目的架构债务、普通业务 Bug、依赖或环境问题不在范围内。
+
+**触发范围（满足任一即触发）**：规则误报 / 漏报（`false_positive` / `false_negative`）；门禁、校验或同步脚本执行错误（`script_error`）；规则、模板、参考文档互相冲突（`doc_conflict`）；存量旧仓适配指引缺失或与真实仓况不符（`legacy_mapping`）；模板缺口（`template_gap`）；用户纠正本 Skill 的规则或判断（`user_correction`）；其它确属 Skill 自身的问题（`other`）。
+
+**处理流程**：
+1. 触发后立即记录，不阻塞当前交付。首次遇到自动提交未授权时只询问用户一次（见 0.4）：同意则运行 `python skills/yang-system-architecture/scripts/skill_feedback.py setup --enable-auto` 持久化授权后再上报；拒绝则仅保留本地记录，之后不再重复询问。
+2. 记录命令（亦支持 `--json` 从 stdin 读取结构化字段）：
+   ```bash
+   python skills/yang-system-architecture/scripts/skill_feedback.py report \
+     --category false_positive --summary "..." --expected "..." --actual "..." \
+     --evidence "skills/yang-system-architecture/references/gate-patterns.md:54" \
+     --mode audit \
+     --target-profile "backend=yang-base,db=postgresql,frontend=vue3,package_manager=npm,legacy=true"
+   ```
+   `--category` 取上述类别之一；`--mode` 取第 0.1 节的模式名。
+3. 已授权且 `gh` 可用时自动向 `ImYangJiaJun/yang-skill` 提交脱敏 issue；`gh` 缺失、未登录或网络失败时保持本地 `pending`，不阻塞任务，之后用 `python skills/yang-system-architecture/scripts/skill_feedback.py flush` 重试。`status` 查看队列与授权状态，`--dry-run` 预览上报内容而不真正创建 issue。
+4. 本地队列位于 `~/.yang-skill/feedback/`（环境变量 `YANG_SKILL_FEEDBACK_HOME` 可覆盖），保存配置与按稳定指纹归档的记录（重复问题合并并递增 `occurrences`，每日自动提交上限默认 10 条可配置）。脚本绝不写入目标项目或 Skill 安装目录。
+
+**隐私白名单**：仅允许 Skill 名称/版本、运行模式、问题类别、脱敏后的症状/期望/实际、Skill 仓库内相对路径证据，以及白名单 target profile 字段（`backend`、`db`、`frontend`、`package_manager`、`legacy`）。严禁携带目标项目名、绝对路径、源码片段、日志、凭据、邮箱与业务数据；脚本会对自由文本再做脱敏兜底。
+
+**边界**：自反馈不自动修改 Skill，也不自动 `git commit` / 建 PR / 打 tag；GitHub 侧对应表单为 `.github/ISSUE_TEMPLATE/skill-feedback.yml`。自动触发依赖宿主代理遵守本节；代理在调用脚本前异常退出则无法补报（宿主生命周期 hook 属后续工作）。
 
 ---
 
@@ -26,6 +104,13 @@ metadata:
 | **5. 响应数据形态** | 编译期固定字段结构 | 运行期动态列矩阵 / 报表 / 透传 JSON 行 | 固定结构必须定义具名 `Input`/`Output`（`JsonSchema`）；动态矩阵只强类型化外层信封与列元数据，行数据保留 `Map<String, Value>` / `RawValue`，不得强转固定 struct 破坏键序或浮点精度 |
 | **6. 前端栈与包管理** | React 19 + AntD + `shared/ui`（Radix）双轨 + `pnpm` | 纯 React + AntD 单轨，或 **Vue 3 + Element Plus**；使用 `npm`（`package-lock.json`） | **严禁跨框架重写前端、强升大版本或强改包管理器**。脚本按锁文件自适应 `pnpm` / `npm`；首屏禁 `@radix-ui` 仅在依赖含 `@radix-ui` 时启用 |
 | **7. 脚本与 CI** | 已有 `check_architecture.py` / `run_ci.py` | 无门禁脚本、无 `openapi-dump`、甚至无独立 `[workspace]` | 先执行 **P0 冷启动移植**（补 Cargo 空 `[workspace]`、采集现有测试与路由快照、植入裁剪版门禁与棘轮），再进入业务重构 |
+
+**诊断输出要求**：
+- 每个维度都必须在交付物中记录**观测到的事实**与 `A` / `B` / `N/A` 判定（模板见 [references/deliverable-templates.md](references/deliverable-templates.md) §1）。
+- 全新项目/新模块默认按 **B（单 Addon + `fields!`）** 起步，除非确实存在独立鉴权或复用边界；零 Addon 的纯库/CLI 将 Addon 维度标为 `N/A`。
+- 混合态或未知时**逐维度判定**并记录未知项，不得把整仓强行归为 A 或 B。
+- 维度 7 必须核查脚本是否真正接入本地检查链与 CI；仅存在文件不算「已强制」。
+- 维度 2 若采用只读零差集验证，记录命令、数据库版本与差集摘要；在零差集证据入档前，自动 `schema_sync` 一律禁止。
 
 ---
 
@@ -66,6 +151,7 @@ src/                                         src/
    - Web 进程内所有常驻后台任务统一封装在 `WorkerLifecycle` 中（离线 cron CLI 独立二进制如 `*-etl` 不强改常驻 Worker）。
    - `shutdown()` 必须先广播停止信号，再**使用纯 `tokio::join!` 并发等待主任务与伴随任务（如 watchdog）退出并完整拼接全部失败原因**，严禁主任务报错即提前 `?` 返回导致伴随任务被 `Drop` 静默 abort。
    - 全部常驻 Worker 必须暴露 `has_exited()`，在 `bootstrap.rs` 中以 5 秒周期的 `worker_guard` 与 HTTP `serve` 放进同一 `tokio::select!`：**任一常驻 Worker 意外退出即主动退出 `select!`、进入有序停机并以非零码结束进程**（交由容器/进程管理器拉起，避免进程半残却对探针返 200）。
+   - `WorkerLifecycle`、`OwnedTask`、`worker_guard` 的完整模板见 [references/contract-and-worker-templates.md](references/contract-and-worker-templates.md) §1。
 
 ### 2.2 前端目录（React 与 Vue 3 通用四层单向依赖）
 
@@ -77,14 +163,14 @@ frontend/src/
 └── shell/              # 最高层组合：AppLayout、路由挂载、唯一路由清单 route-manifest.ts、全局守卫
 ```
 
-- 演示或调试视图放在 `features/demo/`（或由 `import.meta.env.DEV` 门控），不在 `src/` 顶层单开 `demo/`。
+- 演示或调试视图放在 `features/demo/`（Vite 项目也可用 `import.meta.env.DEV` 门控），不在 `src/` 顶层单开 `demo/`。
 - `features/` 引用 `engine/` 统一走 `@/engine` 公共出口，禁止 `@/engine/...` 或 `../../engine/...` 深层导入。
 
 ---
 
 ## 3. 可执行架构门禁分层（Enforceable Architecture）
 
-只有写成脚本接入本地检查链与 CI 的规则才算「已强制」。编写或升级 `scripts/check_architecture.py` 时按两层裁剪，**严禁把其它项目的私有业务规则原样拷入**：
+只有写成脚本接入本地检查链与 CI 的规则才算「已强制」。编写或升级 `scripts/check_architecture.py` 时按两层裁剪，**严禁把其它项目的私有业务规则原样拷入**。Tier A/B 按治理强度裁剪：L0/L1 可只交付基线或局部修复而不铺开全量门禁，但每一个跳过的检查项都必须标记 `N/A` 或 `skipped` 并写明原因。
 
 ### Tier A：通用必选门禁（所有项目适用）
 1. **生产代码精确扫描（`production_source`）**：剥离行内 `#[cfg(test)]` 单个 item（保留原换行符使报错行号精准），整文件测试仅在 `#[cfg(test)] mod tests;` 确认受控时豁免，处理嵌套块注释 `/* /* */ */`。
@@ -95,24 +181,35 @@ frontend/src/
 6. **门禁元自测（`--self-test`）**：每条 `check_*` 函数必须在 `check()` 中实际挂载，并在 `self_test()` 中同时具备正例与反例夹具；`run_ci.py --self-test` 校验全部 `cargo test` 过滤串（覆盖 `--lib`、`--test <name>`、`--bin <name>`）能映射到真实源码与测试函数名。
 
 ### Tier B：条件启用门禁（仅当项目命中对应前提时开启）
-- **SQL 迁移完整性**（存量 `migrations/` 项目）：`migrations/*.sql` 文件集合必须 100% 在 `migrate.rs` 注册（防漏跑迁移文件）。
+- **SQL 迁移完整性**（存量 `migrations/` 项目）：剥离注释并提取真实字符串字面量后，`migrations/**/*.sql` 的相对路径/文件名集合必须 100% 出现在 `migrate.rs` 的登记字符串中（防漏跑迁移文件；禁止整文件子串匹配，防注释或无关文案造成假绿）。
 - **裸 SQL / OLAP 边界登记**（混用 `fields!` 与裸 SQL，或含 Doris 等跨库只读源）：裸 SQL 调用点必须带紧邻边界注释或收口在指定只读端口模块。
 - **错误码/上游码收口**（非历史文案逐字 parity 锁死项目）：禁止业务代码直接写 `ApiResponse::fail(裸数字)`，统一收口常量模块（注意：若前端同步维护手抄码表，单测须做双向集合校验）。
 - **管理员等价权限穷尽分类**（含可委派权限管理面的项目）：单测断言冻结 Catalog 的每条权限互斥且穷尽地落入 `ADMIN_EQUIVALENT` 或 `STANDARD` 清单。
 - **首屏零 `@radix-ui` 静态闭包**（仅限含 shadcn/Radix 的双轨 React 项目）：从入口 `main.tsx` 递归追踪静态运行时 `import`（排除 `import type` / `export type`），结合构建产物 `manifest.json` 预算校验。
 
-> **棘轮铁律**：存量历史违规一律用**精确相等棘轮**（`actual == baseline`，优先用 `dict[filepath, count]` 或 `set[filepath]` 逐文件锁定，禁用全局 `<=`），每清掉一批同步下调基线，防止「删 A 处补回 B 处」静默回潮。
+> **棘轮铁律**：存量历史违规必须用**精确相等棘轮**并锁定**违规身份**（如 `set[(rule_id, filepath, target_or_fingerprint)]` 或按规则的 `dict[filepath, set[fingerprint]]`），通过集合差判定新增/消除；`dict[filepath, count]` 只能防跨文件搬移，无法识别同文件「删 A 补 B」，仅可作过渡方案并登记风险；禁用全局 `<=`。每清掉一批同步收紧基线，防止「删 A 处补回 B 处」静默回潮。
 >
-> 门禁正则防绕过细节与自测脚手架见 [references/gate-patterns.md](references/gate-patterns.md)。
+> 门禁正则防绕过细节与自测脚手架见 [references/gate-patterns.md](references/gate-patterns.md)；可执行参考函数（字面量扫描/剥离、`super::` 解析、SQL 迁移登记、违规身份棘轮）见 `skills/yang-system-architecture/scripts/gate_checks.py --self-test`。
 
 ---
 
 ## 4. 渐进降熵六步闭环（支持零脚本旧仓冷启动）
 
-每个批次只做一类正交变更，独立提交并在隔离 git worktree 中推进（注意：旧仓若在父 workspace 下新建 worktree，先确认自身 `Cargo.toml` 含独立 `[workspace]` 声明，且绑定挂载外部依赖 crate 目录）。
+每个批次只做一类正交变更。仅当用户明确允许且仓库是 git 仓库时才逐批提交；仅当用户要求隔离且 `git worktree` 可用时才建独立 git worktree（注意：旧仓若在父 workspace 下新建 worktree，先确认自身 `Cargo.toml` 含独立 `[workspace]` 声明，且绑定挂载外部依赖 crate 目录）；worktree 创建失败或当前工作树有未提交改动时，回退到当前工作区并在交付物中记录。**默认不提交、不建 worktree。**
+
+| 阶段 | 进入条件 | 最小产出（退出条件） | 跳过 / 不适用 |
+|---|---|---|---|
+| **P0 冷启动基线与门禁建账** | Phase 0 诊断完成，授权范围确定 | 基线快照入档；裁剪版 `check_architecture.py`（含精确棘轮）与 `run_ci.py`（含 `--self-test`）可跑通，并接入本地检查链与 CI | 已有等价门禁且在 CI 真实生效时可 `N/A`，须附运行证据；无脚本无 CI 的旧仓不可跳 |
+| **P1 生产正确性缺口修复** | P0 基线已采样，缺陷有复现路径 | 每个真实 Bug 有回归单测，修复后测试通过 | 审计未发现正确性缺口时 `N/A`，须列出检查过的范围 |
+| **P2 巨石下沉与横切原语归一** | P1 完成或 `N/A`，领域边界已梳理 | 目标 `store.rs`/大文件中的领域逻辑沉入 `domain/`/`infrastructure/`，旧平行实现同批删除 | 无巨石或重复原语时 `N/A` |
+| **P3 运行期解耦与状态归位** | P2 完成或 `N/A` | 常驻 Worker 全部包入 `WorkerLifecycle` + `worker_guard`；`infrastructure ⇸ addon` 棘轮清零；可变 `static` 台账登记 | 无 Web 常驻 Worker 或已达标时 `N/A`，须附扫描证据 |
+| **P4 接口强类型化与 OpenAPI 贯通** | P2/P3 或授权范围允许，OpenAPI 导出可运行 | 固定结构 Action 有具名 `Input`/`Output`，`dump_openapi.py --check` 零漂移，前端裸 `fetch` 清零 | 纯后端/纯 CLI 或用户明确不纳入时 `N/A`，须写明 |
+| **P5 遗留清扫与文档如实化** | P0–P4 完成或明确 `N/A` | 原型/废弃包装清理，`AGENTS.md` 与 `docs/contracts/` 如实同步，未完成项留白记录 | 仅当无任何遗留项时 `N/A` |
+
+任一阶段的退出条件无法满足时，标记为 `blocked` 并停下等待决策；**严禁静默跳过**。
 
 1. **P0 冷启动基线与门禁建账（零业务行为变更）**
-   - 采集并固化基线快照：现有后端/前端测试通过数、全量 HTTP 路由表（`method + path + public/auth`）、既有 parity 测试结果。
+   - 采集并固化基线快照并写入审计/迁移记录：现有后端/前端测试通过数、全量 HTTP 路由表（`method + path + public/auth`）、既有 parity 测试结果，附采集命令、时间、版本与退出码；门禁必须接入本地检查链与 CI 才算「已强制」，未接入时状态记为 `blocked` 或 `passed-with-risk`。
    - 植入裁剪后的 `scripts/check_architecture.py`（存量违例按当前实测值写入逐文件精确棘轮）与 `scripts/run_ci.py`（含 `--self-test`）。
 2. **P1 生产正确性缺口优先修复**
    - 先修审计发现的真实 Bug（如漏登记 SQL 迁移、分页游标 `has_more=true` 缺 token 死循环或静默截断、事务外无锁预读导致唯一键并发冲突、日志默认 filter 吞关键中间件事件、空数据误清空存量表等），每处必配回归单测。
@@ -124,7 +221,7 @@ frontend/src/
    - 应用上下文在 `app.rs` 构造单份共享实例，构造期强注入必选端口（消除 `Option` 端口 `None => Ok(true)` 静默放行）；审计与业务写操作同事务提交；登记进程内可变 `static` 台账。
 5. **P4 接口强类型化与前后端 OpenAPI 契约贯通**
    - 为固定结构 Action 补齐具名 `Input`/`Output`（`Serialize + JsonSchema`，返回 `ApiResponse` 时显式挂 `.output_schema::<T>()` 防双层包裹）；接入 `examples/openapi-dump.rs` 与 `scripts/dump_openapi.py --check` 入门禁。
-   - 前端（React 或 Vue 3）生成 `api-types.ts` 并经 `requestTypedJson` / `requestTypedBlob` 统一处理超时、401 续期重放、`AbortSignal` 与信封解包，清零 `features/` 裸 `fetch`。
+   - 前端（React 或 Vue 3）生成 `api-types.ts`，经 `requestTypedJson` / `requestTypedBlob` 统一处理超时、`AbortSignal` 与信封解包（401 续期/重放须由调用方或项目拦截器包裹在 `sendRaw` 外，模板已注明）；清零 `features/` 裸 `fetch`。
    - `WorkerLifecycle`、OpenAPI 导出与跨框架 `typed-client.ts` 标准模板见 [references/contract-and-worker-templates.md](references/contract-and-worker-templates.md)。
 6. **P5 遗留清扫与权威文档如实化**
    - 清理一次性原型、废弃兼容包装、过期 `#![allow(dead_code)]`（先核查跨端契约自解析常量）；同步 `AGENTS.md` 与 `docs/contracts/`，**未完成的留白项如实记录，严禁把部分达成写成「已全量清零」**。
@@ -134,9 +231,11 @@ frontend/src/
 ## 5. 等价性证明与高频踩坑红线
 
 ### 5.1 每次变更必做的三项证明
+每项证明都必须在交付物中记录**命令、关键输出/证据与结果状态**，不得只写「已通过」；不适用的项标 `N/A` 并写明原因。
+
 - **契约与路由快照 Diff**：比对重构前后的路由全集（path + method + 鉴权位）、OpenAPI 快照、`cargo test -- --list` 测试函数全集与 parity 用例结果；任何增减必须逐条给出书面原因。
 - **跨层分类常量同批同步**：凡修改权限分级、状态枚举或错误码表，**同一提交**内同步仓内实际存在的全部镜像副本（生产常量清单、单元/集成测试独立复述数组［含固定长度与字典序！］、契约文档表格、前端兜底标题/码表）。漏改任一副本即导致集成测试或跨端校验必红。
-- **摘除式变异检验（Surgical Mutation）**：对**每一条**新增守卫、门禁规则和边界测试（如页数上限 `MAX_PAGES`），亲手把新逻辑注释/改错一次，亲眼确认对应测试**变红**后再恢复——没见过它红的测试（如上限 10 页却只喂 2 页数据）等于没测。
+- **摘除式变异检验（Surgical Mutation）**：对**每一条**新增守卫、门禁规则和边界测试（如页数上限 `MAX_PAGES`），亲手把新逻辑注释/改错一次，亲眼确认对应测试**变红**，记录变红时的红输出后再恢复——没见过它红的测试（如上限 10 页却只喂 2 页数据）等于没测。
 
 ### 5.2 红线与常见借口反制表（命中任一条立即停手纠正）
 
@@ -160,10 +259,10 @@ frontend/src/
 ### 6.1 三级读取策略（按成本从低到高，禁止整仓漫游）
 
 1. **优先读本地副本**：若同处 `lib_yang/project/` 下有 `../yang-system`，直接读本地文件（零网络开销、版本与当前工作树一致）。
-2. **次选读远端**：本机无副本时再取远端（私仓用 `gh repo clone ImYangJiaJun/yang-system -- --depth 1`，或 `gh api repos/ImYangJiaJun/yang-system/contents/<path>` 单文件读取；已配置 SSH 时 `git clone --depth 1 git@github.com:ImYangJiaJun/yang-system.git`）。
-3. **离线/无权限降级**：无法访问时直接用 `references/` 自带模板，**不得因此中断任务或凭记忆编造实现**。
+2. **次选读远端**：本机无副本时再取远端（该仓为公开仓库：`git clone --depth 1 https://github.com/ImYangJiaJun/yang-system.git`，或 `gh repo clone ImYangJiaJun/yang-system -- --depth 1`，或 `gh api repos/ImYangJiaJun/yang-system/contents/<path>` 单文件读取；已配置 SSH 时亦可 `git clone --depth 1 git@github.com:ImYangJiaJun/yang-system.git`）。
+3. **离线/无权限降级**：无法访问时改用 `references/` 自带模板与 `evals/` 场景；遇到未见过的机制标 `blocked` 并写明所需参考路径，**严禁凭记忆编造**；**不得仅因离线中断任务**。
 
-> **版本锚定**：照抄前先记录 `git rev-parse --short HEAD`。参考仓会持续演进（例如 `openapi.rs` 的 `body_schema` 若已修复，第 5.2 节末条的工作区兜底做法即应作废）。引用结论时写明「参考 commit」。
+> **版本锚定**：照抄前先记录 `git rev-parse --short HEAD`，并在交付物中写明 `verified_against: <sha>`。参考仓会持续演进（例如 `openapi.rs` 的 `body_schema` 若已修复，第 5.2 节 openapi.rs 一行的工作区兜底做法即应作废）。若本地副本与远端 commit 不一致，以实际读到的代码为准，并在交付物中记录差异。
 
 ### 6.2 机制 → 精确路径索引（只打开需要的那一个）
 
@@ -185,10 +284,14 @@ frontend/src/
 
 ## 7. 合并前最终验收清单
 
+- [ ] 交付物已记录所选模式与授权范围；audit / design / verify 等只读模式对目标项目零写入（`git status` 无改动）
+- [ ] P0–P5 每个阶段都有状态与证据，含 `N/A` / `skipped` 的原因
+- [ ] 交付物包含参考 commit（`verified_against <sha>`）以及关键命令与实际结果
 - [ ] `python scripts/check_architecture.py` 与 `--self-test` 全绿，棘轮无未解释上调
 - [ ] `python scripts/run_ci.py --self-test` 通过（凡搬迁/重命名过模块或 Worker 必跑，防测试过滤串匹配 0 条静默假绿）
 - [ ] 已接入 OpenAPI 的项目：`python scripts/dump_openapi.py --check` 零漂移通过
 - [ ] `cargo fmt --all -- --check` 与 `cargo clippy --all-targets --all-features --locked -- -D warnings` 零警告通过（开启 `unwrap_used/expect_used = deny` 的项目测试内统一用显式 `match + panic!` 或 `MustExt` 辅助 trait）
 - [ ] `cargo test --lib --locked` 全绿且用例数不低于治理前；`cargo test --tests --no-run --locked -j 2` 确认全部集成测试可编译（有测试库环境时跑完真实 DB/Redis 集成与既有 parity 套件）
 - [ ] 前端完整检查链（`typecheck` + `lint` + `test` + `build` + 项目既有契约校验）全绿，`features/` 零 `as never` 契约绕过
-- [ ] 等价性快照 diff 零意外漂移；每条新门禁/新守卫完成过摘除式变异检验；至少经独立只读对抗视角交叉复核且阻断项清零
+- [ ] 等价性快照 diff 零意外漂移；每条新门禁/新守卫完成过摘除式变异检验（记录了变红输出）；**独立对抗复核**（由未参与实施的只读视角——独立子代理或同事——按审计报告模板交叉复核）的阻断项已清零或明确列为待用户决策项
+- [ ] 本轮若发现 Skill 自身问题（误报/漏报、脚本错误、规则/模板冲突、旧仓适配缺失、用户纠正），已按第 0.6 节通过 `skill_feedback.py` 记录/提交（或在交付物中说明 pending 及原因）

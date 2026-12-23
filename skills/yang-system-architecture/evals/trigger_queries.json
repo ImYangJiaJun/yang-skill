@@ -1,0 +1,125 @@
+{
+  "skill": "yang-system-architecture",
+  "queries": [
+    {
+      "query": "帮我审计一下这个 PostgreSQL + Vue 3 老项目的架构问题，只输出报告，不要改代码。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "只读架构审计请求（audit/review），应触发。"
+    },
+    {
+      "query": "我们有个 9000 行的 store.rs 耦合得不敢动，想做个渐进式架构降熵计划，从哪开始拆？",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "巨石模块降熵规划（de-entropy），应触发。"
+    },
+    {
+      "query": "想给仓库加一套可执行的架构门禁脚本，锁住依赖方向和存量违规棘轮，怎么写才防绕过？",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "可执行架构门禁与棘轮设计（gates），应触发。"
+    },
+    {
+      "query": "后台常驻 Worker panic 了进程却还在返回 200，停机时伴随任务还会被 abort，怎么统一监督和优雅退出？",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "常驻 Worker 生命周期与退出监督（Worker lifecycle），应触发。"
+    },
+    {
+      "query": "后端接口没有类型，前端全靠手写 request 和 as never，想上 OpenAPI 前后端强类型契约，怎么落地？",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "OpenAPI 强类型契约贯通（OpenAPI typed contract），应触发。"
+    },
+    {
+      "query": "Audit this legacy Rust + PostgreSQL repository for architecture entropy and gate bypass risks; report only, don't modify code.",
+      "should_trigger": true,
+      "language": "en",
+      "note": "Read-only architecture audit/review request; should trigger."
+    },
+    {
+      "query": "Our monolith has a 9,000-line store.rs with coupled modules; I need an incremental de-entropy plan and clear module boundaries.",
+      "should_trigger": true,
+      "language": "en",
+      "note": "De-entropy planning for a monolith; should trigger."
+    },
+    {
+      "query": "Design enforceable architecture gates for CI that stop infrastructure from importing addon code and ratchet existing violations.",
+      "should_trigger": true,
+      "language": "en",
+      "note": "Architecture gate and ratchet design; should trigger."
+    },
+    {
+      "query": "Our background workers can panic while the HTTP health check stays green, and shutdown aborts companion tasks — how should we structure WorkerLifecycle and supervision?",
+      "should_trigger": true,
+      "language": "en",
+      "note": "Worker lifecycle and shutdown supervision; should trigger."
+    },
+    {
+      "query": "We want to dump OpenAPI from backend action Input/Output types and replace raw fetch and as never with typed client contracts in a Vue 3 frontend.",
+      "should_trigger": true,
+      "language": "en",
+      "note": "OpenAPI typed contract rollout; should trigger."
+    },
+    {
+      "query": "项目有 AGENTS.md，请给现有的用户列表接口加一个 last_login_at 字段并补一个测试。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "Routine field addition covered by project AGENTS.md; near-miss negative."
+    },
+    {
+      "query": "把登录页按钮的圆角和主色调整成设计稿的样子。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "UI styling tweak; near-miss negative."
+    },
+    {
+      "query": "把订单列表里的日期统一改成 YYYY-MM-DD 显示。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "Single date-formatting change; near-miss negative."
+    },
+    {
+      "query": "给这个只做参数校验的 handler 补几个单元测试。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "Writing unit tests for a simple handler; near-miss negative."
+    },
+    {
+      "query": "把 config.toml 里的服务端口从 3000 改成 8080。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "Simple config change; near-miss negative."
+    },
+    {
+      "query": "Fix the 500 error in the export endpoint when the request has no page parameter.",
+      "should_trigger": false,
+      "language": "en",
+      "note": "Single-point bugfix; near-miss negative."
+    },
+    {
+      "query": "Write a SQL query to find users who haven't logged in for 30 days.",
+      "should_trigger": false,
+      "language": "en",
+      "note": "Data query / SQL request; near-miss negative."
+    },
+    {
+      "query": "Upgrade Vite from 5 to 6 and fix the peer dependency warnings.",
+      "should_trigger": false,
+      "language": "en",
+      "note": "Dependency upgrade; near-miss negative."
+    },
+    {
+      "query": "Fix the typo 'architecure' in README.md.",
+      "should_trigger": false,
+      "language": "en",
+      "note": "README typo fix; near-miss negative."
+    },
+    {
+      "query": "Per our project AGENTS.md SOP, add a new SQL migration in migrations/ and register it in migrate.rs.",
+      "should_trigger": false,
+      "language": "en",
+      "note": "Migration file edit covered by project SOP; near-miss negative."
+    }
+  ]
+}
