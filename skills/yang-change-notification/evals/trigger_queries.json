@@ -1,0 +1,77 @@
+{
+  "skill": "yang-change-notification",
+  "queries": [
+    {
+      "query": "这次部署完了吧，帮我把需求表里已完成的、还有群里这次处理的问题整理成卡片发到项目群。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "部署完成后的变更通知卡片，包含已完成需求与已处理问题（draft/send），应触发。"
+    },
+    {
+      "query": "用飞书卡片通知一下张明本次部署改了哪些内容，先给我看预览，确认后再发私聊。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "未提 JSON 2.0 也要用固定 Card 2.0 通知本次部署变更到私聊，先 draft，应触发。"
+    },
+    {
+      "query": "把这次上线完成的需求和私聊里我处理过的问题做成 JSON 2.0 卡片，发给我确认格式。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "显式提到 JSON 2.0 卡片与变更内容通知，应触发。"
+    },
+    {
+      "query": "以后 Claude 会话里 deploy 脚本跑成功后，自动提醒我问一下要不要发部署完成通知卡片、发给谁。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "部署完成后的提醒 hook 与发送对象询问，属于本技能，应触发。"
+    },
+    {
+      "query": "先把本次变更通知的卡片渲染并按规范校验一下，暂时不要发，只看预览和提醒还缺什么。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "变更通知卡片渲染校验与 draft 预览，应触发。"
+    },
+    {
+      "query": "After the deploy finishes, render a Feishu Card 2.0 change notification listing completed requirements and handled questions, preview only for now.",
+      "should_trigger": true,
+      "language": "en",
+      "note": "Deploy change notification card 2.0 draft; should trigger."
+    },
+    {
+      "query": "帮我按提出人整理业务确认问卷的题目并生成飞书问卷草稿，只做分析不要建卷。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "业务需求澄清问卷场景，应由 yang-business-clarification 处理；near-miss negative。"
+    },
+    {
+      "query": "在群里发条普通消息通知大家明天上午十点开会，请准时参加。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "普通群消息，不是部署完成变更通知卡片；near-miss negative。"
+    },
+    {
+      "query": "帮我做一个带提交按钮和表单校验的交互卡片，用户点击后收集报名信息。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "交互表单/回调卡片，不是单向变更通知；near-miss negative。"
+    },
+    {
+      "query": "刚才 deploy 脚本报错了，部署失败，帮我看看日志排查原因。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "部署失败排障，不生成完成通知；near-miss negative。"
+    },
+    {
+      "query": "把需求表里这几条记录的 IT处理完成 勾上，并把验收结果填成通过。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "写需求表状态与代填验收，本技能明确禁止；near-miss negative。"
+    },
+    {
+      "query": "Claude Code 的 PostToolUse hook 没执行，帮我排查 hook 配置为什么没生效。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "通用 hook 调试，不是部署变更通知场景；near-miss negative。"
+    }
+  ]
+}

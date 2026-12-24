@@ -1,6 +1,6 @@
 # yang-skill
 
-个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，以及基于飞书问卷的业务需求澄清与确认流程。
+个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，基于飞书问卷的业务需求澄清与确认流程，以及部署完成后的飞书 Card 2.0 变更通知流程。
 
 一份仓库事实源，Claude Code / Codex / Gemini / Antigravity 等多套 Agent 工具都能直接拉取。
 
@@ -16,6 +16,8 @@
 | 「要照搬 yang-system 的做法，但我们是 PG + Vue」 | `yang-system-architecture` §1 Phase 0 + §6 参考索引 |
 | 「需求或根因里有规则要业务拍板」「按提出人汇总并分发飞书确认问卷」 | `yang-business-clarification` |
 | 「答卷回收后口径冲突、有人代答」「群回复里还有未决项，需要二次确认」 | `yang-business-clarification` |
+| 「部署完成后用 Card 2.0 通知改了哪些」「这次已完成需求和已处理问题发私聊/群聊」「不想每次重复说用 JSON 2.0 card」 | `yang-change-notification` |
+| 「每次 deploy 跑完自动提醒我问要不要发变更通知卡片、发给谁」 | `yang-change-notification`（Claude Code 插件 hook） |
 
 ## 技能列表
 
@@ -60,6 +62,25 @@
 - `assets/questionnaire-card.json`、`assets/follow-up-card.json` — 首张问卷卡片与群内二次确认卡片 JSON 模板。
 - `evals/` — 离线行为评测与触发边界夹具（尚未实测）。
 
+### `yang-change-notification`
+
+部署完成后的飞书 Card 2.0 变更通知：用固定模板与脚本消除每次格式不一致，也不用每次都交代“用 JSON 2.0 card”。核心内容：
+
+- **两个入口**：`draft` 为默认入口，只在当前回复交付已完成需求候选、已处理问题候选、校验后的卡片预览与发送目标清单；`send` 仅在本轮明确授权后向获准目标发送（私聊与群聊分别授权），`confirmation_required` 或退出码 10 也不自动确认。
+- **固定卡片 + 脚本渲染**：`scripts/render_card.py` 用 payload 填充 `assets/change-card.json`（Card 2.0，≤200 元素、≤30KB、占位符无残留、固定 `completed_items` 与 `system_link` 两个 markdown 组件仅承载转义标题/校验过的记录链接/校验过的系统访问地址、其余动态文本仅 `plain_text`、禁用 `lark_md` 标签、疑似密钥/令牌扫描），输出卡片 JSON 与 `content_hash`；不允许手写卡片 JSON，也不自动降级到 Card 1.0 或纯文本。
+- **内容只读**：已完成需求来自用户确认的需求表，按项目保存私有 profile（`source_kind` 支持 Base / Sheet / manual，`completion_kind` 支持 checkbox / select / text），不假设所有表都是 `IT处理完成`；首次接入需只读字段并确认映射、由用户确认历史基线，用 `record_id` 水位筛出本次候选。标准 Base 来源且 profile 含来源域名 `origin`（有则含 `view_id`）时，`pending` 附带记录链接 `record_url`，卡片把已完成标题显示为可点击链接；电子表格选区链接、手工清单或无法取得时不附链接、不报错。profile 可保存用户确认的系统访问地址 `system_url`，`pending` 会带回并在卡片显示为「系统访问地址：[打开系统](URL)」；缺失时自动隐藏，不从 Base origin 推断，拒绝账号密码、不安全字符与凭据参数。已处理问题来自获准会话与时间窗口，且必须经用户确认“本次已处理”；问题文本只写问题本身，不加“已在本次部署调整/处理”等状态后缀（列入列表即表示已处理）；每条可填核实的 `source_name`，在卡片显示为 `[群聊·群名]` 或 `[私聊·姓名]`（无法核实则退回 `[群聊]`/`[私聊]`）；私聊来源默认不进群聊卡片，明确同意后才可共享（届时姓名也会显示，需提醒用户）。跨来源同题先列候选请用户确认，确认后只保留在已完成需求区、不重复计数；只有单侧内容时固定模板照常发送，空的分区与统计块自动隐藏，摘要只提及实际存在的内容（两侧都空则拒绝渲染）。绝不回写需求表或代填验收。
+- **投递防重与状态**：`scripts/notify_state.py` 在仓库外私有目录维护 profile、水位、投递记录、最近对象与上次通知时间；每次用 AskUserQuestion 确认目标（最近对象放首位），核实 `open_id`/`chat_id`，`--dry-run` 预演后用确定性幂等键发送，按 `pending → sent / failed / unknown` 登记；已有成功回执不重发，结果不明先核对、不换新键盲重试，只有 `sent` 才更新水位与最近对象；更正优先 `im messages patch`。
+- **部署提醒 hook**：仓库根 `hooks/hooks.json` 注册 Claude Code 插件 `PostToolUse`（`Bash|PowerShell`，15 秒超时），执行 `deploy*.(ps1|sh)` 成功且非 `-WhatIf`/`--dry-run`、非只读命令、非后台、无失败标记时，注入一次 `additionalContext` 提醒（同 `session_id + prompt_id` 去重）；只提醒不发送、不弹窗，CI、手工终端、其它工具和后台运行不触发。同步脚本只分发 skills，不包含插件 hook；已安装插件目录若是副本，需要更新插件副本并重启 Claude Code。
+
+按需加载的参考文件、脚本与资产：
+
+- `references/content-sources.md` — 只读整理内容：需求表 profile 与不同字段格式适配、Base 记录链接与电子表格选区链接的差异、分页与规范化、水位与首次基线、授权会话问题候选与隐私约束。
+- `references/card-delivery.md` — payload、渲染校验、目标确认与授权、幂等键/预演/发送/回读、状态流转、更正清理与 hook 限制。
+- `assets/change-card.json` — 固定 Card 2.0 模板（绿色标题“部署完成通知”、统计块、已完成需求（可附记录链接）、已处理问题、系统访问地址（有则）、部署信息与 AI 代发说明）。
+- `scripts/render_card.py`、`scripts/notify_state.py`、`scripts/deploy_notify_hook.py` — 仅依赖 Python 3 标准库：渲染校验、私有状态与水位、部署提醒 hook。
+- `evals/` — 13 条离线行为评测与 12 条触发边界查询夹具（尚未实测）。
+- `tests/test_change_notification.py` — 渲染、状态流转与 hook 的单测，使用临时目录，不发送真实消息。
+
 ## 安装
 
 ### Claude Code（推荐，一条命令）
@@ -87,7 +108,7 @@ python <skills 目录>/skill-installer/scripts/install-skill-from-github.py \
   --dest ~/.codex/skills
 ```
 
-`skill-installer` 一次只安装一个技能：安装 `yang-business-clarification` 时把 `--path` 换为 `skills/yang-business-clarification`；需要全部技能时用 `sync-skills.ps1` / `sync-skills.sh` 挂载 `skills/*`。该技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿。
+`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification` 或 `skills/yang-change-notification`；需要全部技能时用 `sync-skills.ps1` / `sync-skills.sh` 挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。
 
 ### Gemini / Antigravity
 
@@ -135,7 +156,7 @@ python skills/yang-system-architecture/scripts/skill_feedback.py --help
 ```
 
 - `validate-skills.py --strict`：校验结构、frontmatter、本地 Markdown 链接、技能内 JSON 与插件清单一致性；`--strict` 把警告也视为失败。
-- `unittest`：`validate-skills.py`、`gate_checks.py` 与 `skill_feedback.py`（`tests/test_skill_feedback.py`）的回归单测；反馈测试使用临时目录与假 `gh`，不创建真实 issue。
+- `unittest`：`validate-skills.py`、`gate_checks.py`、`skill_feedback.py`（`tests/test_skill_feedback.py`）以及 `yang-change-notification` 三个脚本与 `hooks/hooks.json`（`tests/test_change_notification.py`）的回归单测；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue。
 - `gate_checks.py --self-test`：门禁参考函数的正反例自检（字面量扫描与剥离、`super::` 解析、SQL 迁移精确登记、违规身份棘轮等）。
 - `skill_feedback.py --help`：查看自反馈命令（`report` / `setup` / `flush` / `status` / `--dry-run`）；也可用 `skill_feedback.py status` 查看本地队列与授权状态，不会联网或写入目标项目。
 
@@ -143,7 +164,7 @@ python skills/yang-system-architecture/scripts/skill_feedback.py --help
 
 `skills/yang-system-architecture/evals/` 提供 5 条行为评测用例与 20 条触发边界查询夹具，但**尚未运行任何模型评测，也没有已测得的分数或结论**；手动执行协议见 `skills/yang-system-architecture/evals/README.md`。
 
-`skills/yang-business-clarification/evals/` 提供离线行为评测与触发边界夹具，**同样尚未实测，不记录通过率或评分**。执行评测时禁止使用真实飞书、网络写入、真实账号、真实业务数据与生产链接；只把 `prompt` 交给执行者，并分别做加载与不加载该技能的 with/without 对照，按预期输出与断言核对行为。
+`skills/yang-business-clarification/evals/` 与 `skills/yang-change-notification/evals/` 提供离线行为评测与触发边界夹具，**同样尚未实测，不记录通过率或评分**。执行评测时禁止使用真实飞书、网络写入、真实账号、真实业务数据与生产链接；只把 `prompt` 交给执行者，并分别做加载与不加载该技能的 with/without 对照，按预期输出与断言核对行为。
 
 ## 自反馈与自我进化
 
@@ -182,6 +203,7 @@ python skills/yang-system-architecture/scripts/skill_feedback.py report --dry-ru
 - 自反馈相关单测必须使用临时 `YANG_SKILL_FEEDBACK_HOME` 与假 `gh`，严禁在测试或 CI 中创建真实 issue；真实配置与待提交队列保存在仓库外（默认 `~/.yang-skill/feedback/`），不得提交到本仓库。
 - `evals/` 夹具尚未实测，在真实运行并记录结果前不得填写通过率或评分；业务澄清评测必须禁用真实资源，只把 `prompt` 交给执行者并分别做加载/不加载技能的对照。
 - `yang-business-clarification` 的文档、模板与夹具只使用虚构脱敏样例，不写真实业务案例、账号或生产链接；实际连接飞书需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿，外部写入须获本轮明确授权且默认不代填、不代验收。
+- `yang-change-notification` 同样只用虚构脱敏样例，不写入真实表链接、账号、令牌或聊天原文；私有状态与临时 payload/卡片只放仓库外目录；测试与 CI 禁止发送真实消息。插件 hook 配置在仓库根 `hooks/hooks.json`，不在 `validate-skills.py` 扫描范围内，改动时由 `tests/test_change_notification.py` 校验路径、matcher、超时与脚本行为；hook 只提醒、不发送，且仅 Claude Code 生效。
 
 ## 许可
 

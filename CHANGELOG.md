@@ -2,6 +2,21 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.4.0] - 2026-12-24
+
+### Added
+
+- 新增 `yang-change-notification` 技能，面向部署完成后的飞书 Card 2.0 变更通知：`draft`（默认）仅交付内容候选、卡片预览与目标清单；`send` 仅在本轮明确授权后向获准的私聊或群聊发送（两类目标分别授权）。固定模板 `assets/change-card.json` 与标准库脚本 `scripts/render_card.py`（Card 2.0、≤200 元素、≤30KB、占位符无残留、固定 `completed_items` 与 `system_link` markdown 组件仅承载转义标题、校验过的记录链接与校验过的系统访问地址、其余动态文本仅 `plain_text`、禁用 `lark_md` 标签、密钥/令牌模式扫描、每区最多 10 项），不手写卡片 JSON、不自动降级。
+- 只读内容整理 `references/content-sources.md`：按项目保存私有 profile 适配不同需求表（`source_kind` 为 base/sheet/manual，`completion_kind` 为 checkbox/select/text，不假设都是 `IT处理完成`），首次接入确认字段映射与历史基线，以 `record_id` 水位筛出本次已完成需求。标准 Base 链接可在私有 profile 的 locator 保存 `origin` 与可选 `view_id`，`pending` 为已完成需求返回 `record_url`，卡片将其渲染为可点击的记录链接；电子表格选区链接、manual 或缺少 `origin` 时不附链接、不报错。已处理问题仅取自获准会话与时间窗口且经用户确认“本次已处理”，问题文本只写问题本身、不加“已在本次部署调整/处理”等状态后缀（列入列表即表示已处理）；可填写经核实的 `source_name`（群名或私聊发送人显示名）显示为 `[群聊·群名]`/`[私聊·姓名]`，无法核实则退回通用标签；私聊来源默认不进群聊卡片；不回写需求表、不代填验收。profile 可保存用户确认的系统访问地址 `system_url`，`pending` 带回并在卡片渲染为「系统访问地址：[打开系统](URL)」，缺失时自动隐藏，拒绝账号密码、不安全字符与凭据参数。需求表与消息指向同一问题时先列候选请用户确认，确认后只保留在已完成需求区（不重复计数，对应 `record_id` 正常进入水位）；只有需求表项或只有消息问题时固定模板照常渲染，空的分区与对应统计块自动隐藏、摘要只提及实际存在的内容，两侧都为空则拒绝渲染。
+- 投递与状态 `references/card-delivery.md` 与 `scripts/notify_state.py`：私有目录保存 profile、水位、投递台账、最近目标与上次通知时间；每次用 AskUserQuestion 确认发送目标（最近对象放首位），`--dry-run` 预演后用确定性幂等键发送，按 `pending → sent / failed / unknown` 登记；已有成功回执不重发、结果不明先核对不换键盲重试，仅 `sent` 更新水位与最近对象；更正优先 `im messages patch`。
+- 部署提醒 hook：仓库根 `hooks/hooks.json` 注册 Claude Code `PostToolUse`（`Bash|PowerShell`，15 秒超时），调用 `scripts/deploy_notify_hook.py`；仅在 `deploy*.(ps1|sh)` 成功且非只读、非 `-WhatIf`/`--dry-run`、非后台、无失败标记时注入一次提醒（同 `session_id + prompt_id` 去重），只提醒不发送、不弹窗；CI、手工终端、其它工具与后台运行不触发，同步脚本不复制插件 hook。
+- 离线行为评测与触发边界夹具（尚未实测），以及 `tests/test_change_notification.py`（渲染、状态流转、hook 与仓库集成单测，使用临时目录，不发送真实消息）。
+
+### Changed
+
+- `README.md`、`CLAUDE.md`：补充新技能的症状索引、技能列表、安装说明、hook 与权限边界、离线评测约定及维护规则。
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：插件版本提升至 `1.4.0`，描述与关键词覆盖变更通知技能。
+
 ## [1.3.0] - 2026-12-24
 
 ### Added

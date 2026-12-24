@@ -1,0 +1,142 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+    "enable_forward": false,
+    "summary": {
+      "content": "{{summary_content}}"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "部署完成通知"
+    },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "{{project_name}} · {{deploy_time}}"
+    },
+    "template": "green"
+  },
+  "body": {
+    "direction": "vertical",
+    "padding": "12px 12px 20px 12px",
+    "elements": [
+      {
+        "tag": "column_set",
+        "element_id": "stats_block",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "background_style": "green-50",
+            "padding": "10px",
+            "vertical_spacing": "4px",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "本次完成需求"
+                }
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "{{completed_count}} 项",
+                  "text_size": "heading-4"
+                }
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "background_style": "turquoise-50",
+            "padding": "10px",
+            "vertical_spacing": "4px",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "本次处理问题"
+                }
+              },
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "{{question_count}} 个",
+                  "text_size": "heading-4"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "div",
+        "element_id": "completed_title",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "heading-4",
+          "content": "已完成需求"
+        }
+      },
+      {
+        "tag": "markdown",
+        "element_id": "completed_items",
+        "content": "{{completed_items}}"
+      },
+      {
+        "tag": "div",
+        "element_id": "questions_title",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "heading-4",
+          "content": "已处理的问题"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "questions_items",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{questions_items}}"
+        }
+      },
+      {
+        "tag": "markdown",
+        "element_id": "system_link",
+        "content": "{{system_link}}"
+      },
+      {
+        "tag": "div",
+        "element_id": "deploy_info",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "notation",
+          "text_color": "grey",
+          "content": "部署信息：{{deploy_info}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "sender_block",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "notation",
+          "text_color": "grey",
+          "content": "本消息由 Claude 代发。内容来自需求表与已授权会话，仅作变更告知，不代表业务验收。"
+        }
+      }
+    ]
+  }
+}

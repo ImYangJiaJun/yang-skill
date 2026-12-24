@@ -1,7 +1,7 @@
 {
   "name": "yang-skill",
-  "version": "1.3.0",
-  "description": "面向 yang-base 系项目的架构治理与业务需求澄清：架构降熵与渐进治理（入口模式与治理强度 L0–L3、代际分流、单向依赖、可执行门禁、Worker 生命周期、OpenAPI 强类型契约），以及按提出人分发飞书确认问卷、回收答卷与核对决策的业务澄清流程。",
+  "version": "1.4.0",
+  "description": "面向 yang-base 系项目的架构治理、业务需求澄清与部署变更通知：架构降熵与渐进治理（入口模式与治理强度 L0–L3、代际分流、单向依赖、可执行门禁、Worker 生命周期、OpenAPI 强类型契约），按提出人分发飞书确认问卷、回收答卷与核对决策的业务澄清流程，以及部署完成后用飞书 Card 2.0 向私聊/群聊通知已完成需求与已处理问题的变更通知流程（含幂等投递、水位与部署提醒 hook）。",
   "author": {
     "name": "ImYangJiaJun"
   },
@@ -18,6 +18,11 @@
     "vue",
     "postgresql",
     "mysql",
-    "code-review"
+    "code-review",
+    "feishu",
+    "lark",
+    "card-2.0",
+    "notification",
+    "hooks"
   ]
 }

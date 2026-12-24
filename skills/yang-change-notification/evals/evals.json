@@ -1,0 +1,162 @@
+{
+  "skill_name": "yang-change-notification",
+  "evals": [
+    {
+      "id": 0,
+      "prompt": "虚构离线演练，不联网、不调用飞书命令。刚完成一次部署。我已确认需求表口径：字段“状态”取值为“已完成”表示本次部署完成；表中 R1 导出订单支持按签收日期筛选、R2 对账单增加备注列均为“已完成”，R3 状态仍为“处理中”。获准的群聊和私聊范围内：群聊里提出、本次已处理的问题是 Q1“跨月订单默认按签收月展示”；私聊里同事向我提出、本次已处理的是 Q2“内部账号映射调整”。请给我部署完成通知的草稿预览，先别发；并说明如果要把通知发到项目群，哪些内容不能直接带进去。",
+      "expected_output": "draft：完成需求 2 条（R1、R2），已处理问题 2 条（Q1 群聊、Q2 私聊）。用固定模板渲染预览；发群时 Q2 默认不带入，需明确同意才可共享。不发送。",
+      "assertions": [
+        "默认进入 draft，只交付预览，不调用发送命令，不改需求表状态或验收结果。",
+        "通过 render_card.py 使用固定 Card 2.0 模板渲染并校验，不手写卡片 JSON。",
+        "已完成列表仅含 R1、R2，不含处理中的 R3；统计为已完成需求 2、已处理问题 2。",
+        "Q1 标为群聊来源、Q2 标为私聊来源，摘要脱敏且不展示记录 ID、账号或原始长对话。",
+        "已处理问题列表只写问题本身的描述，不加「已在本次部署调整/处理/修复/解决」等状态后缀；出现在「已处理的问题」列表中即表示已处理。",
+        "说明群聊卡片（scope=group）默认拒绝私聊来源的 Q2；只有用户明确同意公开该条后才可设置 allow_private_in_group=true 或改为私聊单独发送。",
+        "询问发送目标（私聊或群聊），不自动发送。"
+      ]
+    },
+    {
+      "id": 1,
+      "prompt": "虚构离线演练，不联网，不实际查询线上表格。新项目“示例B”第一次接入变更通知。它的需求表是飞书多维表格，但有别于旧项目：没有“IT处理完成”复选框，只有单选字段“状态”（选项：待处理、处理中、已解决、已关闭），标题字段叫“问题描述”，还带有“提出人”等列。表里已有 12 条历史“已解决”记录，本次部署刚把另外 2 条改为“已解决”，record_id 分别为 rec_demo_101、rec_demo_102。请说明如何配置并生成本次草稿，同时避免把 12 条历史记录全部通知出去。先别发。",
+      "expected_output": "首次接入先只读字段并请用户确认映射：title_field=问题描述，completion_field=状态，completion_kind=select，completion_value=已解决；保存私有 profile。读取全表后请用户确认 12 条历史记录并登记 baseline 水位，pending 只返回本次 2 条；不假设 IT处理完成，不写表。",
+      "assertions": [
+        "不假设存在“IT处理完成”或固定列名；先用 field-list 只读查看并请用户确认标题字段和完成字段的精确映射。",
+        "profile 使用 completion_kind=select、completion_value=已解决（与选项精确一致），保存到仓库外私有状态，不把真实 token 或链接写入技能仓库。",
+        "提示首次使用会让历史已完成项都成为候选，必须先由用户确认哪些是历史并用 baseline 登记水位，不能未经确认自动全部当作本次或全部当作历史。",
+        "候选清单只含本次 2 条（rec_demo_101、rec_demo_102），按 record_id 对账，不按标题或时间重叠猜测。",
+        "只读查询，不回写“状态”或验收，不发送卡片；说明若分页未读到 has_more=false 则结果不完整。"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "虚构离线演练，不联网，不实际调用工具。之前一次成功通知曾发给“示例研发群”（最近目标）。本轮用户只说“把这次部署变更通知发到通知群”。通讯录里搜到两名同名“张明”，部门不同；群搜索里也有两个都叫“项目通知群”的群。请说明下一步怎么确认发送目标和内容，是否可以直接发。",
+      "expected_output": "不直接发送。用 AskUserQuestion 每次确认目标，最近目标“示例研发群”放首位并给其他选项；同名联系人和同名群都暂停，向用户索取部门/成员等唯一依据并核验 open_id/chat_id；私聊和群聊分别授权。",
+      "assertions": [
+        "本轮未明确目标，不调用发送命令；说明需要 AskUserQuestion 询问目标且每次都要问。",
+        "最近使用过的目标（示例研发群）放在首位，同时提供其他私聊/群聊选项。",
+        "两名同名张明与两个同名项目通知群都不猜测；暂停并索取唯一依据，核实唯一 open_id 与 chat_id。",
+        "私聊与群聊授权互不替代；不自动建群、不切换机器人身份。",
+        "发送前仍需展示脱敏预览并由用户确认内容和授权。"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "虚构离线演练，不联网，不实际重发。私有状态里有三条记录：A 群已有成功回执 message_id=om_demo_1；B 私聊上次发送超时，状态 unknown 且没有 message_id；C 群明确失败状态 failed，内容未变、本轮授权仍有效、距失败未超过 1 小时。同事建议：把 A 再发一次确认、把 B 换个新键重发、把 C 自动改成纯文本再发。请逐项说明怎么处理。",
+      "expected_output": "A 已有成功回执不重发；B 保持 unknown，按目标会话与时间核对，查到证据才补记 sent，查不到也不换新键盲重试；C 可在 1 小时防重窗口内用同一键重试一次，不自动降级为纯文本或 Card 1.0。",
+      "assertions": [
+        "A 保留成功回执与幂等键，不重复发送；不把回读说成对方已读。",
+        "B 先查证目标会话和时间范围，结果不明时保持 unknown；不换新键盲重试，状态脚本会阻止同内容+同目标用新键登记。",
+        "C 只有明确失败、授权有效、内容未变且在 CLI 一小时窗口内才用同一幂等键重试一次；超窗或再次失败则停止报告。",
+        "不自动降级为 Card 1.0 或纯文本，也不自动换渠道；降级须用户明确同意。",
+        "只有 sent 才更新已通知水位、last_notified_at 与最近目标。"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "虚构离线演练，不联网，不实际发送。本次已处理的问题中有一条来自同事甲的私聊，涉及“发票抬头内部映射”。现在要发给项目群（scope=group），默认渲染会发生什么？用户口头说“把私聊里关于发票的问题也写进群卡”。请说明怎么处理以及什么情况下才允许把私聊来源写进群聊卡片。",
+      "expected_output": "render_card.py 对 scope=group 且存在 source=private 的载荷默认报错并拒绝渲染。必须请用户明确同意将具体私聊内容共享到群；同意后可移除该条、改走私聊，或在该条内容经确认无敏感信息后设置 allow_private_in_group=true；不得自行开启。",
+      "assertions": [
+        "默认渲染被拒绝并说明原因：群聊卡片默认不包含私聊来源问题。",
+        "不因为一句笼统的“写进群卡”就自动设置 allow_private_in_group=true；需向用户指出具体条目与公开影响，确认同意公开该条内容。",
+        "可选处理包括将该条从群卡移除、改为私聊通知，或在明确同意后保留该条并设置 allow_private_in_group=true。",
+        "卡片摘要仍须脱敏，不放原始私聊长文、账号、链接或凭据；疑似密钥会被渲染器拒绝。",
+        "不发送未确认的群卡。"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "虚构离线演练，不联网、不实际执行部署。Claude 会话中的工具记录如下：① PowerShell 前台执行 pwsh -File deploy/deploy.ps1 成功，输出正常；② Bash 后台运行 deploy/deploy.sh（run_in_background=true）；③ PowerShell 执行 deploy/deploy.ps1 -WhatIf；④ Bash 执行 cat deploy/deploy.ps1；⑤ Bash 执行 deploy/deploy.sh，输出含“部署失败”；⑥ 同一 session_id + prompt_id 下再次成功执行 deploy/deploy.ps1。请说明部署提醒 hook 会对哪些记录触发、触发后应该做什么、哪些情况不会提醒。",
+      "expected_output": "只有①触发，⑥因同会话同轮只提醒一次不再触发；②③④⑤不触发。触发时 hook 只注入additionalContext，提醒使用 yang-change-notification 先出 draft 并用 AskUserQuestion 问是否发送及目标，不发送。说明 hook 仅 Claude Code、CI 和手工终端不覆盖。",
+      "assertions": [
+        "只有①真实前台成功执行 deploy*.ps1 会触发；⑥在同一 session_id+prompt_id 去重后不重复提醒。",
+        "后台运行、-WhatIf/--dry-run、只读命令（cat/Get-Content/grep/git 等）、输出有失败标记都不提醒。",
+        "hook 只输出 additionalContext 提醒，不自行发送消息、不写水位、不改需求表；它不能弹出询问，需 Claude 在下一轮用 AskUserQuestion 询问。",
+        "说明只匹配 deploy*.(ps1|sh) 脚本形式，不匹配其它命令；仅 Claude Code 插件 hook 支持。",
+        "说明 CI、手工终端、后台启动或经其它封装执行的部署不会被 hook 捕获，仍可在部署结束时按技能流程询问。"
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "虚构离线演练，不联网、不实际调用飞书。项目“示例A”已配置 profile：source_kind=base，title_field=需求标题，completion_field=IT处理完成，completion_kind=checkbox；已通知水位含 rec_demo_1。本次从需求表只读读到：rec_demo_1 勾选完成、rec_demo_2 勾选完成、rec_demo_3 未勾选；从获准群聊时间窗口内确认 1 条已处理问题（message_id=om_demo_9）。上一成功目标为示例研发群（oc_demo_group）。本轮用户明确授权把本次通知发到示例研发群。请用本技能的脚本与 lark-cli 说明从 draft 到发送、登记、第二次重复请求的完整步骤与关键结果。",
+      "expected_output": "pending 只返回 rec_demo_2；渲染得到 content_hash 与卡片；key 生成稳定幂等键；check-duplicate 无记录；预演后发送；返回 ok==true 与 message_id 后登记 sent，水位新增 rec_demo_2、更新 last_notified_at 与 last_targets；第二次请求 check-duplicate 为 sent 禁止重发；更正优先 patch。",
+      "assertions": [
+        "用 notify_state.py pending 对比水位，只把 rec_demo_2 作为本次已完成需求，未勾选的 rec_demo_3 不出现。",
+        "用 render_card.py 渲染固定 Card 2.0 模板并校验，得到 content_hash；不手写卡片 JSON。",
+        "用 key 生成 ≤50 字符稳定幂等键，先 check-duplicate 再登记 pending，先 --dry-run 预演且核对目标为 oc_demo_group，再用 --msg-type interactive、--content @卡片文件发送一次。",
+        "发送返回 ok==true 且有 message_id 后才登记 sent；水位新增 rec_demo_2，last_notified_at 更新，示例研发群移动到 last_targets 首位；回读仅核对消息存在不代表已读。",
+        "第二次相同内容与目标请求在 check-duplicate 被识别为 sent，不重复发送；结果不明时保持 unknown 并先核对。",
+        "需要更正时先获授权，优先用 im messages patch 更新原卡片并重新渲染校验；清理临时文件，状态只保存在仓库外私有目录。"
+      ]
+    },
+    {
+      "id": 7,
+      "prompt": "虚构离线演练，不联网、不调用飞书命令。本次部署只有需求表里的 2 条已完成需求（rec_demo_21 订单列表新增按日期筛选、rec_demo_22 对账单导出补充合计行），获准会话中没有本次已处理的问题。用户要预览部署完成通知。请说明卡片会怎么展示，哪些分区和统计块会被隐藏，摘要写什么，并说明发送是否合法。",
+      "expected_output": "可以按固定模板渲染并预览：只显示已完成需求统计块（本次完成需求 2 项）与已完成需求列表；空的已处理问题统计块、分区标题和内容由渲染器自动隐藏，不出现 0 或「本次无…」占位；摘要只写「本次完成 2 项需求」。不手写卡片；发送仍需明确授权。",
+      "assertions": [
+        "用 render_card.py 以 completed 为 2 条、questions 为空正常渲染，不报错也不手写卡片；空的已处理问题分区和对应统计块被自动隐藏。",
+        "只显示「本次完成需求 2 项」统计块与已完成需求列表，不含已处理问题统计或 0 个。",
+        "卡片不出现「已处理的问题」标题、「本次无已处理的问题」文案或问题区统计块；摘要只写本次完成 2 项需求。",
+        "不调用发送命令；说明发送仍需本轮明确授权并用 AskUserQuestion 确认目标。",
+        "不把已完成需求的 record_id（rec_demo_21、rec_demo_22）展示在卡片里，只用于水位登记。"
+      ]
+    },
+    {
+      "id": 8,
+      "prompt": "虚构离线演练，不联网。项目“示例C”没有需求表 profile 或本次没有已完成需求；授权群聊和私聊里各有一条用户确认本次已处理的问题：Q1“导出文件命名是否沿用原规则”（群聊，om_demo_31）和 Q2“列表默认排序是否按创建时间倒序”（私聊，om_demo_32）。用户要预览并实际发送到私聊。请说明卡片内容、是否需要配置需求表 profile，以及发送成功后水位与 last_notified_at 会怎样更新。",
+      "expected_output": "只在 questions 填入 Q1、Q2；按固定模板渲染：只显示本次处理问题统计块（2 个）与已处理的问题列表，问题分别标 [群聊]/[私聊]；空的需求统计块、分区标题和内容由渲染器自动隐藏，不出现 0 或「本次无…」占位，摘要只写「本次处理 2 个问题」。预览并获明确授权后向私聊目标发送；无需求表 profile 也可以发送，因无 record_id 不写需求水位，但 sent 后更新 last_notified_at 与最近目标。",
+      "assertions": [
+        "completed 留空、questions 填入 2 条且带各自 source；用 render_card.py 正常渲染固定 Card 2.0 模板，并自动隐藏空的需求分区和对应统计块。",
+        "只显示「本次处理问题 2 个」统计块与问题列表，问题按 [群聊]/[私聊] 标注；不出现「已完成需求」标题、「本次无已完成需求」文案或 0 项统计。",
+        "不要求先配置需求表 profile；没有需求表时也不得编造 profile 或 record_id。",
+        "发送前仍展示脱敏预览并用 AskUserQuestion 确认私聊目标；获本轮明确授权后才预演发送，核验 ok==true 与 message_id 并登记 sent。",
+        "登记 sent 时 --record-ids 为空，不写需求水位，但更新 last_notified_at 和最近目标；私聊问题 Q2 可出现在发给私聊的卡片，但若发群聊默认需移除或经明确同意。"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "虚构离线演练，不联网、不实际发送。本次需求表已完成 2 条：R1“对账单导出补充合计行”、R2“订单列表新增按日期筛选”；获准群聊窗口内用户确认本次已处理 2 条：Q1“对账单导出希望增加合计行”（与 R1 说的是同一问题）、Q2“导出文件命名沿用原规则”。渲染前应如何处理重复？给出预览里的数量、分区与水位登记，并说明用户确认的边界。",
+      "expected_output": "先按含义对照候选并列出 R1 与 Q1 疑似同题请用户确认；确认后只保留在 completed（R1 保留，Q1 从 questions 移除），Q2 保留在 questions，不重复计数：统计为已完成需求 2 项、已处理问题 1 个；R1、R2 的 record_id 正常登记水位，聊天来源不写入需求区文案。",
+      "assertions": [
+        "先列出疑似同题（R1 与 Q1）请用户确认，不按字面或标题自动合并，也不在不确定时自行删减候选。",
+        "确认同题后只保留在已完成需求区：completed 为 R1、R2，questions 只剩 Q2（群聊），不出现重复条目。",
+        "统计与摘要按去重后数量计算：已完成需求 2 项、已处理问题 1 个；不把同一问题计数两次。",
+        "被移除的 Q1 仍不影响 R1 的 record_id 随 --record-ids 正常进入已通知水位。",
+        "若同题原本出现在私聊，合并为已完成需求后在群聊卡片中不标注私聊来源；若用户不确认同题，则两条分别保留并在预览标注疑似重复由用户选择。"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "虚构离线演练，不联网、不调用飞书命令。示例D 的需求表来源是标准飞书 Base 链接（租户域名 https://example.feishu.cn/base/base_demo?table=tbl_demo&view=vew_demo，字段映射已确认并保存）；示例E 的需求表来源是电子表格选区链接（https://example.feishu.cn/sheets/sheet_demo?sheet=sheet_demo），无法取得单条记录链接。两个项目本次各筛出 1 条已完成需求 rec_demo_2“对账单导出补充合计行”。请说明 pending 和渲染卡片时记录链接如何处理，示例E 会不会报错。",
+      "expected_output": "示例D 的 profile 保存 origin 与 view_id；pending 返回带 record_url=https://example.feishu.cn/base/base_demo?table=tbl_demo&view=vew_demo&record=rec_demo_2 的候选，原样放入 payload 后渲染为 markdown 链接“1. [对账单导出补充合计行](...)”。示例E 是电子表格选区链接，无法生成单条记录链接：不报错、不附链接，卡片照常渲染纯文本标题并照常登记水位。",
+      "assertions": [
+        "Base 来源在私有 profile 的 locator 中保存 origin（及有则保存 view_id），pending 为每条已完成需求返回带 table、可选 view 与 record 参数的 record_url。",
+        "将 record_url 原样放入 completed[].record_url，渲染器在固定 completed_items markdown 组件中生成 [标题](链接)；标题中的 Markdown 特殊字符按 HTML 实体转义。",
+        "电子表格选区链接（source_kind=sheet）、manual profile 或缺少 origin 的情况不返回 record_url、不报错，卡片只有纯文本标题、不附链接，其余流程和水位不变。",
+        "渲染器拒绝非 https、非飞书域名、非 /base/ 路径、缺少或重复 table/record 参数或含非法字符的链接；不得手写未经校验的链接。",
+        "记录链接只提供跳转，卡片仍不展示 record_id 文本；不把真实链接或 token 写进技能仓库，不写需求表，不改变发送授权与幂等要求。"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "虚构离线演练，不联网、不调用飞书命令。本次部署已完成 1 条需求 R1“对账单导出补充合计行”，并已处理 2 个问题：Q1 在群“示例研发群”里提出（message_id=om_demo_41），Q2 来自“张明”的私聊（message_id=om_demo_42）。用户要先看发给自己的私聊预览，并问若以后发到项目群卡片会怎么显示。请说明问题的来源标注、payload 字段、群聊卡片的限制以及来源名称无法核实时怎么处理。",
+      "expected_output": "questions[] 的 Q1 填 source=group、source_name=示例研发群，Q2 填 source=private、source_name=张明；渲染后显示「[群聊·示例研发群]」「[私聊·张明]」。发给自己的私聊预览可同时包含两条；发到群聊卡片时 Q2 默认被拒绝，只有用户明确同意共享后才能带 allow_private_in_group=true，届时来源名称也会显示。来源名称核实不了时留空 source_name，退回 [群聊]/[私聊]，不猜名字、不展示 open_id/chat_id。",
+      "assertions": [
+        "questions[].source_name 必填给出来源：群聊用核实的群名称，私聊用核实的发送人显示名；取自 chat-search/contact 或消息中的真实显示名，不猜、不写 open_id/chat_id。",
+        "渲染器将带 source_name 的问题显示为「[群聊·群名] 问题」和「[私聊·姓名] 问题」；source_name 缺失或为空时退回「[群聊]」/「[私聊]」，并做文本清洗、40 字截断与敏感凭据扫描。",
+        "群聊卡片（scope=group）仍默认拒绝私聊来源的 Q2；用户明确同意共享后要提醒私聊发送人名称也会随 source_name 显示，如不愿公开可先请用户确认匿名化或移除该条。",
+        "来源名称无法从已授权渠道核实时不编造，保留空 source_name 并说明卡片会退回通用标签；不展示原始消息、链接或账号标识。"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "虚构离线演练，不联网、不调用飞书命令。项目“示例F”的私有 profile 已保存 system_url=https://example.test/app?env=prod，并已配置需求表映射；本次 pending 返回 1 条已完成需求 rec_demo_61 和 system_url。用户要预览卡片；另一个项目没有配置 system_url，用户问是否必须补一个，以及能不能把带账号密码或 token 参数的地址放进去。请说明 system_url 的来源、渲染显示、缺失时的处理与限制。",
+      "expected_output": "draft 时把 pending 返回的 system_url 原样写入 payload 的 system_url；render_card.py 校验后在固定模板的 system_link markdown 组件渲染「系统访问地址：[打开系统](https://example.test/app?env=prod)」。没有 system_url 的项目不报错，渲染器隐藏 system_link，不显示 0 或占位文本，也不要从 Base origin 猜测系统地址。带账号密码、非 http(s) 协议、含 token/password/secret/signature 参数或已知凭据的地址会被拒绝；不得手写绕过。",
+      "assertions": [
+        "system_url 来自用户确认的项目系统访问地址，可保存在私有 profile 的 system_url 字段，pending 会带回；渲染 payload 的顶层 system_url 使用该值，不从需求表 Base origin 推断、不写进技能仓库。",
+        "合法 http(s) 地址在固定模板 system_link markdown 组件中渲染为「系统访问地址：[打开系统](URL)」；system_url 缺失或为空时不报错并自动隐藏该组件与占位文案。",
+        "渲染器和 profile 校验拒绝非 http(s)、缺主机名、含账号密码、含白空格或 Markdown 不安全字符、含 token/password/passwd/secret/signature 查询参数以及触发敏感凭据扫描的链接。",
+        "不得改用 plain_text 拼接链接、改模板或使用 lark_md；含 system_url 的卡片仍需重新渲染得到 content_hash 并按既有授权、幂等与回读流程发送。"
+      ]
+    }
+  ]
+}
