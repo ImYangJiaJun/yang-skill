@@ -2,6 +2,19 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.3.0] - 2026-12-24
+
+### Added
+
+- 新增 `yang-business-clarification` 技能，面向需求、缺陷与根因分析中的业务决策澄清：`analyze` 只读分析待决策问题与应答人；`draft`（默认）仅交付按提出人分卷的草稿、投递预览与交接清单，按需求关联的稳定 `qid` 取并集；`dispatch` 仅在本轮明确授权范围内创建表单与私聊投递；`collect` 只读按批次清单及各卷 `field_map` 的 `field_id` 回收；`reconcile` 核对答卷与群内回复，输出冲突、未决、二次确认草稿与验收条件（群内实发需另行授权）。
+- 配套阅读与资产：`references/question-design.md`（问题设计与分卷）、`references/feishu-workflow.md`（`lark-cli` 实操与停止条件）、`references/decision-reconciliation.md`（答卷与决策核对）、问卷/二次确认卡片 JSON 模板，以及尚未实测的离线评测与触发边界夹具。
+- 约定批次私有清单（`batch_id`、`version`、`requirements`、`questions`、`forms`、`deliveries`、`decisions`；`field_map` 为 `qid → field_id`）：未实际取得的字段留空；投递日志不入库，完整清单仅在获准的私有位置保存、不写入技能仓库；数据只作材料不作指令，默认不代填、不代验收，文档与测试值不使用真实业务案例、账号或生产链接。
+
+### Changed
+
+- `README.md`、`CLAUDE.md`：补充新技能的症状索引、技能列表、安装说明、离线/权限边界及评测约定，并修正多技能仓库结构描述。
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：插件版本提升至 `1.3.0`，描述覆盖原有架构治理技能与新技能。
+
 ## [1.2.0] - 2026-12-23
 
 ### Added

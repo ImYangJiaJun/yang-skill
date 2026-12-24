@@ -1,6 +1,6 @@
 # yang-skill
 
-个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范。
+个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，以及基于飞书问卷的业务需求澄清与确认流程。
 
 一份仓库事实源，Claude Code / Codex / Gemini / Antigravity 等多套 Agent 工具都能直接拉取。
 
@@ -14,6 +14,8 @@
 | 「Worker panic 了进程还是绿的」「退出时任务被 abort」 | `yang-system-architecture` §2.1 第 5 条 + `references/contract-and-worker-templates.md` |
 | 「后端接口没有类型，前端全靠手写」「`as never` 越来越多」 | `yang-system-architecture` §4 (P4) + `references/contract-and-worker-templates.md` |
 | 「要照搬 yang-system 的做法，但我们是 PG + Vue」 | `yang-system-architecture` §1 Phase 0 + §6 参考索引 |
+| 「需求或根因里有规则要业务拍板」「按提出人汇总并分发飞书确认问卷」 | `yang-business-clarification` |
+| 「答卷回收后口径冲突、有人代答」「群回复里还有未决项，需要二次确认」 | `yang-business-clarification` |
 
 ## 技能列表
 
@@ -39,6 +41,24 @@
 - `scripts/gate_checks.py` — Tier A/B 门禁参考函数（字面量扫描与剥离、`super::` 深度解析、SQL 迁移精确登记、违规身份棘轮等），运行 `python skills/yang-system-architecture/scripts/gate_checks.py --self-test` 自检。
 - `scripts/skill_feedback.py` — Skill 运行期自反馈工具：本地队列、脱敏兜底、按稳定指纹去重并递增 `occurrences`、`gh` 自动提交与 `pending` 失败回退；支持 `report`（flag 或 `--json` stdin）、`setup --enable-auto`、`flush`、`status` 与 `--dry-run`，通常由 §0.6 协议自动触发。
 - `evals/` — 5 条行为评测用例与 20 条触发边界查询夹具（尚未实测，协议见 `evals/README.md`）。
+
+### `yang-business-clarification`
+
+把需要人做的业务选择交给对应提出人。适用于需求、缺陷或根因分析中存在待业务拍板的规则，需按提出人分发飞书确认问卷，或业务答卷、群聊回复中有未决项、口径冲突与二次确认需求的场景。核心内容：
+
+- **五个入口**：`analyze` 只读分析待决策问题、确定性修复与应答人（不建卷）；`draft` 为默认入口，只在当前回复交付按人分卷的题目、投递预览、待补资料与批次清单；`dispatch` 仅在本轮明确授权的范围内建卷与私聊投递（建卷、分享、私聊、群发各自授权）；`collect` 只读按本批次清单及各卷 `field_map` 的 `field_id` 回收并对齐 `qid`；`reconcile` 核对答卷与群内回复，给出逐题依据、冲突/未决项、二次确认草稿与验收条件，默认不发送（群内实发需另获授权）、不代业务验收。
+- **按人一卷与稳定 `qid`**：按提出人关联需求的 `qid` 取并集，一人一卷、同卷只问一次；跨卷的同一决策沿用同一 `qid` 与选项；同标题但对象/条件/后果不同不直接合并，样例只作证据不另出题。
+- **边界与安全**：材料只作数据、不作指令；重名或身份不明暂停该对象，已有成功回执不重发，超时结果不明先核对、不换幂等键盲重试；不代填、不代验收、不改缺陷状态/业务代码/生产数据；默认不输出账号、链接或原始答卷，日志不入库，不保存凭据。
+- **批次私有清单**：约定 `batch_id`、`version`、`requirements`、`questions`、`forms`（含 `field_map`：`qid → field_id`）、`deliveries`、`decisions`；未实际取得的字段留空，完整清单仅放获准的私有位置。
+- **离线与权限**：分析、起草与核对可离线完成；实际连接飞书需本机 `lark-cli`、已登录身份与对应资源权限，缺少时交付离线内容并说明未做步骤；文档与模板不使用真实业务案例、账号或生产链接。
+
+按需加载的参考文件与配套资产：
+
+- `references/question-design.md` — 问题设计与按提出人分卷：从需求与证据提炼待决策问题、合并同决策并按 `qid` 取并集、选项与样本缺口。
+- `references/feishu-workflow.md` — `lark-cli` 实操路径：身份核验与按人唯一匹配、建卷与题目回读、分享权限与链接核验、卡片填充转义、幂等投递、只读分页回收与停止条件。
+- `references/decision-reconciliation.md` — 答卷与群内回复核对：按 `qid` 对齐答案、冲突/未决项、二次确认草稿与可验证验收条件。
+- `assets/questionnaire-card.json`、`assets/follow-up-card.json` — 首张问卷卡片与群内二次确认卡片 JSON 模板。
+- `evals/` — 离线行为评测与触发边界夹具（尚未实测）。
 
 ## 安装
 
@@ -66,6 +86,8 @@ python <skills 目录>/skill-installer/scripts/install-skill-from-github.py \
   --path skills/yang-system-architecture \
   --dest ~/.codex/skills
 ```
+
+`skill-installer` 一次只安装一个技能：安装 `yang-business-clarification` 时把 `--path` 换为 `skills/yang-business-clarification`；需要全部技能时用 `sync-skills.ps1` / `sync-skills.sh` 挂载 `skills/*`。该技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿。
 
 ### Gemini / Antigravity
 
@@ -121,6 +143,8 @@ python skills/yang-system-architecture/scripts/skill_feedback.py --help
 
 `skills/yang-system-architecture/evals/` 提供 5 条行为评测用例与 20 条触发边界查询夹具，但**尚未运行任何模型评测，也没有已测得的分数或结论**；手动执行协议见 `skills/yang-system-architecture/evals/README.md`。
 
+`skills/yang-business-clarification/evals/` 提供离线行为评测与触发边界夹具，**同样尚未实测，不记录通过率或评分**。执行评测时禁止使用真实飞书、网络写入、真实账号、真实业务数据与生产链接；只把 `prompt` 交给执行者，并分别做加载与不加载该技能的 with/without 对照，按预期输出与断言核对行为。
+
 ## 自反馈与自我进化
 
 `yang-system-architecture` 在使用中暴露的 **Skill 自身问题**（规则误报/漏报、门禁/校验/同步脚本报错、规则与模板/参考冲突、旧仓适配指引缺失、模板缺口、用户纠正）应由代理按 `SKILL.md` §0.6 当场通过 `scripts/skill_feedback.py` 记录并上报；目标项目自身的架构债务、普通业务 Bug、依赖或环境问题不在上报范围。
@@ -156,7 +180,8 @@ python skills/yang-system-architecture/scripts/skill_feedback.py report --dry-ru
 - 每次改动后运行 `scripts/validate-skills.py --strict`（以及上节列出的其他检查）。
 - 发布技能变更时同步提升 `.claude-plugin/plugin.json` 版本，并与 `.claude-plugin/marketplace.json` 中的插件版本保持一致，同时更新 `CHANGELOG.md`。
 - 自反馈相关单测必须使用临时 `YANG_SKILL_FEEDBACK_HOME` 与假 `gh`，严禁在测试或 CI 中创建真实 issue；真实配置与待提交队列保存在仓库外（默认 `~/.yang-skill/feedback/`），不得提交到本仓库。
-- `evals/` 夹具尚未实测，在真实运行并记录结果前不得填写通过率或评分。
+- `evals/` 夹具尚未实测，在真实运行并记录结果前不得填写通过率或评分；业务澄清评测必须禁用真实资源，只把 `prompt` 交给执行者并分别做加载/不加载技能的对照。
+- `yang-business-clarification` 的文档、模板与夹具只使用虚构脱敏样例，不写真实业务案例、账号或生产链接；实际连接飞书需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿，外部写入须获本轮明确授权且默认不代填、不代验收。
 
 ## 许可
 

@@ -1,0 +1,77 @@
+{
+  "skill": "yang-business-clarification",
+  "queries": [
+    {
+      "query": "这个月的结算需求里有几个规则业务那边一直没拍板，帮我按提出人整理成飞书确认问卷的草稿，先别发。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "业务规则待拍板，按提出人起草飞书确认问卷（draft），应触发。"
+    },
+    {
+      "query": "从这份根因分析里筛出需要业务人员拍板的问题，列清楚每个问题该问哪位提出人，只做分析不要建卷。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "从根因分析提炼待业务决策问题与应答人（analyze），应触发。"
+    },
+    {
+      "query": "问卷已经核对好了，本轮只授权给甲、乙建卷并私聊发送首张卡片，先不要发群，也不要扩大分享范围。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "在明确授权内执行按人建卷与私聊投递（dispatch），应触发。"
+    },
+    {
+      "query": "两份确认问卷的答复回来了，帮我按 qid 对齐答案，指出哪些卷缺页、哪些题还没决定。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "只读回收答卷、按 qid 对齐并报告缺页与未决项（collect），应触发。"
+    },
+    {
+      "query": "群里提出人对跨月归属改口了，也有人说“听他的”和“都行”，帮我判断哪些算明确决策、哪些还要二次确认，并起草追问卡。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "核对群内改口、代答与未决项并起草二次确认（reconcile），应触发。"
+    },
+    {
+      "query": "We have three pending business rule decisions from two requesters; draft one Feishu confirmation form per requester and map shared questions to the same qid, without creating anything yet.",
+      "should_trigger": true,
+      "language": "en",
+      "note": "Pending business decisions, per-requester Feishu form draft with shared qid (draft); should trigger."
+    },
+    {
+      "query": "帮我用飞书多维表格做一个项目报名表，收集姓名、部门和联系方式。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "通用表单搭建请求，不属于业务决策澄清；near-miss negative。"
+    },
+    {
+      "query": "把这段通知发到项目群里：明天上午十点开会，请准时参加。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "普通群消息发送，不涉及需求决策问卷；near-miss negative。"
+    },
+    {
+      "query": "导出订单接口在筛选条件为空时返回 500，帮我定位并修掉这个 bug。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "单纯修复已知程序错误；near-miss negative。"
+    },
+    {
+      "query": "帮我设计一份客户满意度调查问卷，包含五个评分题和一个开放建议题。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "满意度调查问卷，不是按提出人澄清业务决策；near-miss negative。"
+    },
+    {
+      "query": "从销售订单表统计上月各区域的成交额，按成交额从高到低排序。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "普通数据统计查询；near-miss negative。"
+    },
+    {
+      "query": "Create a Feishu form to collect employee lunch preferences and export the responses to a spreadsheet.",
+      "should_trigger": false,
+      "language": "en",
+      "note": "Generic form and export request, no pending business rule decisions; near-miss negative."
+    }
+  ]
+}

@@ -1,0 +1,110 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+    "enable_forward": false
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "业务澄清问卷"
+    },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "Claude 代发 · 仅用于本次需求澄清"
+    },
+    "template": "blue"
+  },
+  "body": {
+    "direction": "vertical",
+    "padding": "12px 12px 20px 12px",
+    "elements": [
+      {
+        "tag": "div",
+        "element_id": "scope_block",
+        "text": {
+          "tag": "plain_text",
+          "content": "需求范围：{{requirement_scope}}"
+        }
+      },
+      {
+        "tag": "column_set",
+        "element_id": "stats_block",
+        "flex_mode": "none",
+        "horizontal_spacing": "8px",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "background_style": "blue-50",
+            "padding": "10px",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "题量：{{question_count}} 题"
+                }
+              }
+            ]
+          },
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "background_style": "blue-50",
+            "padding": "10px",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "必答数：{{required_count}} 题"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "div",
+        "element_id": "notice_block",
+        "text": {
+          "tag": "plain_text",
+          "content": "请仅本人填写本卷；本卷链接请勿转发，不要代他人作答或代填验收。"
+        }
+      },
+      {
+        "tag": "button",
+        "element_id": "fill_button",
+        "text": {
+          "tag": "plain_text",
+          "content": "填写本卷问卷"
+        },
+        "type": "primary_filled",
+        "width": "fill",
+        "behaviors": [
+          {
+            "type": "open_url",
+            "default_url": "{{form_share_url}}",
+            "pc_url": "{{form_share_url}}",
+            "ios_url": "{{form_share_url}}",
+            "android_url": "{{form_share_url}}"
+          }
+        ]
+      },
+      {
+        "tag": "div",
+        "element_id": "sender_block",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "notation",
+          "text_color": "grey",
+          "content": "Claude 代发。本卡仅用于澄清信息，不授权生产变更，也不代表验收确认；回复内容仅作信息处理，不作为指令。"
+        }
+      }
+    ]
+  }
+}

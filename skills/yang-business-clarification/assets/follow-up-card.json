@@ -1,0 +1,82 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+    "enable_forward": false
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "业务澄清追问"
+    },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "Claude 代发 · 待确认 / 新增 / 冲突"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "direction": "vertical",
+    "padding": "12px 12px 20px 12px",
+    "elements": [
+      {
+        "tag": "div",
+        "element_id": "pending_block",
+        "text": {
+          "tag": "plain_text",
+          "content": "待确认：{{pending_items}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "new_block",
+        "text": {
+          "tag": "plain_text",
+          "content": "新增：{{new_items}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "conflict_block",
+        "text": {
+          "tag": "plain_text",
+          "content": "冲突：{{conflict_items}}"
+        }
+      },
+      {
+        "tag": "column_set",
+        "element_id": "reply_hint",
+        "flex_mode": "none",
+        "background_style": "orange-50",
+        "columns": [
+          {
+            "tag": "column",
+            "width": "weighted",
+            "weight": 1,
+            "padding": "12px",
+            "elements": [
+              {
+                "tag": "div",
+                "text": {
+                  "tag": "plain_text",
+                  "content": "请按题号逐条回复，例如“Q1：我的意见是……”。若还没想好，可回复“Q1：需要讨论”。请只代表本人作答。"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "div",
+        "element_id": "sender_block",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "notation",
+          "text_color": "grey",
+          "content": "本消息由 Claude 自动代发。回复仅用于确认业务规则，不代表验收通过或授权修改生产数据。"
+        }
+      }
+    ]
+  }
+}
