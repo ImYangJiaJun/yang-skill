@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"${CLAUDE_PLUGIN_ROOT}/skills/yang-change-notification/scripts/deploy_notify_hook.py\"",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/skills/yang-change-notification/scripts/deploy_notify_hook.sh\"",
             "timeout": 15
           }
         ]

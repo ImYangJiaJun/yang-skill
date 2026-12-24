@@ -42,7 +42,7 @@ param(
     [ValidateSet("claude", "agents", "gemini", "codex")]
     [string[]]$Targets = @("claude", "agents", "gemini"),
 
-    [string]$Repo = (Split-Path -Parent $PSScriptRoot),
+    [string]$Repo = "",
 
     [switch]$CreateTargets,
 
@@ -50,6 +50,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+if ([string]::IsNullOrWhiteSpace($Repo)) {
+    $scriptDir = $PSScriptRoot
+    if ([string]::IsNullOrWhiteSpace($scriptDir)) {
+        $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    }
+    $Repo = Split-Path -Parent $scriptDir
+}
 
 function Normalize-Path {
     param([string]$Path)

@@ -59,7 +59,7 @@
 2. **提取真实 Rust 字符串字面量**：从 migrate 源提取普通字符串与 raw string（跳过注释、字符字面量与生命周期），**保留登记路径字符串**再比对——不能先 `strip_literals` 把字面量全抹空，否则合法登记永远匹配不到。
 3. **递归扫描并精确匹配**：递归遍历 `migrations/**/*.sql`（含子目录），相对路径统一用 `/` 归一化；登记值接受**完整相对路径**（如 `sub/002_ext.sql`，允许 `migrations/` 前缀，反斜杠归一化）或**裸文件名的全目录唯一 basename**（登记值不含 `/`，如 `"002_ext.sql"`，且该 basename 在迁移目录树中唯一）。带目录的登记值必须精确匹配，不能凭 basename 放行错目录（`"wrong/init.sql"` 不得满足 `migrations/sub/init.sql`）。匹配是精确字符串比较而非子串，`01_init.sql` 天然不会满足 `init.sql`；同名 basename 出现在多个子目录时裸文件名登记失败、必须写完整相对路径；注释与字符字面量中提到的文件名不计入登记。
 
-核心实现（`rust_string_literals` 完整扫描器、边界自测与可运行版本见 [scripts/gate_checks.py](../scripts/gate_checks.py)，运行 `python gate_checks.py --self-test`）：
+核心实现（`rust_string_literals` 完整扫描器、边界自测与可运行版本见 `scripts/gate_checks` 的平台入口 `.cmd` / `.ps1` / `.mac.sh` / `.linux.sh`，运行 `gate_checks --self-test`；不依赖 Python）：
 
 ```python
 MIGRATE_SOURCE_GLOBS = ("src/**/migrate.rs", "src/**/migrations.rs", "src/**/migrate/mod.rs")

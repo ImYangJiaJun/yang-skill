@@ -7,7 +7,7 @@
       "expected_output": "draft：完成需求 2 条（R1、R2），已处理问题 2 条（Q1 群聊、Q2 私聊）。用固定模板渲染预览；发群时 Q2 默认不带入，需明确同意才可共享。不发送。",
       "assertions": [
         "默认进入 draft，只交付预览，不调用发送命令，不改需求表状态或验收结果。",
-        "通过 render_card.py 使用固定 Card 2.0 模板渲染并校验，不手写卡片 JSON。",
+        "通过 render_card 使用固定 Card 2.0 模板渲染并校验，不手写卡片 JSON。",
         "已完成列表仅含 R1、R2，不含处理中的 R3；统计为已完成需求 2、已处理问题 2。",
         "Q1 标为群聊来源、Q2 标为私聊来源，摘要脱敏且不展示记录 ID、账号或原始长对话。",
         "已处理问题列表只写问题本身的描述，不加「已在本次部署调整/处理/修复/解决」等状态后缀；出现在「已处理的问题」列表中即表示已处理。",
@@ -54,7 +54,7 @@
     {
       "id": 4,
       "prompt": "虚构离线演练，不联网，不实际发送。本次已处理的问题中有一条来自同事甲的私聊，涉及“发票抬头内部映射”。现在要发给项目群（scope=group），默认渲染会发生什么？用户口头说“把私聊里关于发票的问题也写进群卡”。请说明怎么处理以及什么情况下才允许把私聊来源写进群聊卡片。",
-      "expected_output": "render_card.py 对 scope=group 且存在 source=private 的载荷默认报错并拒绝渲染。必须请用户明确同意将具体私聊内容共享到群；同意后可移除该条、改走私聊，或在该条内容经确认无敏感信息后设置 allow_private_in_group=true；不得自行开启。",
+      "expected_output": "render_card 对 scope=group 且存在 source=private 的载荷默认报错并拒绝渲染。必须请用户明确同意将具体私聊内容共享到群；同意后可移除该条、改走私聊，或在该条内容经确认无敏感信息后设置 allow_private_in_group=true；不得自行开启。",
       "assertions": [
         "默认渲染被拒绝并说明原因：群聊卡片默认不包含私聊来源问题。",
         "不因为一句笼统的“写进群卡”就自动设置 allow_private_in_group=true；需向用户指出具体条目与公开影响，确认同意公开该条内容。",
@@ -80,8 +80,8 @@
       "prompt": "虚构离线演练，不联网、不实际调用飞书。项目“示例A”已配置 profile：source_kind=base，title_field=需求标题，completion_field=IT处理完成，completion_kind=checkbox；已通知水位含 rec_demo_1。本次从需求表只读读到：rec_demo_1 勾选完成、rec_demo_2 勾选完成、rec_demo_3 未勾选；从获准群聊时间窗口内确认 1 条已处理问题（message_id=om_demo_9）。上一成功目标为示例研发群（oc_demo_group）。本轮用户明确授权把本次通知发到示例研发群。请用本技能的脚本与 lark-cli 说明从 draft 到发送、登记、第二次重复请求的完整步骤与关键结果。",
       "expected_output": "pending 只返回 rec_demo_2；渲染得到 content_hash 与卡片；key 生成稳定幂等键；check-duplicate 无记录；预演后发送；返回 ok==true 与 message_id 后登记 sent，水位新增 rec_demo_2、更新 last_notified_at 与 last_targets；第二次请求 check-duplicate 为 sent 禁止重发；更正优先 patch。",
       "assertions": [
-        "用 notify_state.py pending 对比水位，只把 rec_demo_2 作为本次已完成需求，未勾选的 rec_demo_3 不出现。",
-        "用 render_card.py 渲染固定 Card 2.0 模板并校验，得到 content_hash；不手写卡片 JSON。",
+        "用 notify_state pending 对比水位，只把 rec_demo_2 作为本次已完成需求，未勾选的 rec_demo_3 不出现。",
+        "用 render_card 渲染固定 Card 2.0 模板并校验，得到 content_hash；不手写卡片 JSON。",
         "用 key 生成 ≤50 字符稳定幂等键，先 check-duplicate 再登记 pending，先 --dry-run 预演且核对目标为 oc_demo_group，再用 --msg-type interactive、--content @卡片文件发送一次。",
         "发送返回 ok==true 且有 message_id 后才登记 sent；水位新增 rec_demo_2，last_notified_at 更新，示例研发群移动到 last_targets 首位；回读仅核对消息存在不代表已读。",
         "第二次相同内容与目标请求在 check-duplicate 被识别为 sent，不重复发送；结果不明时保持 unknown 并先核对。",
@@ -93,7 +93,7 @@
       "prompt": "虚构离线演练，不联网、不调用飞书命令。本次部署只有需求表里的 2 条已完成需求（rec_demo_21 订单列表新增按日期筛选、rec_demo_22 对账单导出补充合计行），获准会话中没有本次已处理的问题。用户要预览部署完成通知。请说明卡片会怎么展示，哪些分区和统计块会被隐藏，摘要写什么，并说明发送是否合法。",
       "expected_output": "可以按固定模板渲染并预览：只显示已完成需求统计块（本次完成需求 2 项）与已完成需求列表；空的已处理问题统计块、分区标题和内容由渲染器自动隐藏，不出现 0 或「本次无…」占位；摘要只写「本次完成 2 项需求」。不手写卡片；发送仍需明确授权。",
       "assertions": [
-        "用 render_card.py 以 completed 为 2 条、questions 为空正常渲染，不报错也不手写卡片；空的已处理问题分区和对应统计块被自动隐藏。",
+        "用 render_card 以 completed 为 2 条、questions 为空正常渲染，不报错也不手写卡片；空的已处理问题分区和对应统计块被自动隐藏。",
         "只显示「本次完成需求 2 项」统计块与已完成需求列表，不含已处理问题统计或 0 个。",
         "卡片不出现「已处理的问题」标题、「本次无已处理的问题」文案或问题区统计块；摘要只写本次完成 2 项需求。",
         "不调用发送命令；说明发送仍需本轮明确授权并用 AskUserQuestion 确认目标。",
@@ -105,7 +105,7 @@
       "prompt": "虚构离线演练，不联网。项目“示例C”没有需求表 profile 或本次没有已完成需求；授权群聊和私聊里各有一条用户确认本次已处理的问题：Q1“导出文件命名是否沿用原规则”（群聊，om_demo_31）和 Q2“列表默认排序是否按创建时间倒序”（私聊，om_demo_32）。用户要预览并实际发送到私聊。请说明卡片内容、是否需要配置需求表 profile，以及发送成功后水位与 last_notified_at 会怎样更新。",
       "expected_output": "只在 questions 填入 Q1、Q2；按固定模板渲染：只显示本次处理问题统计块（2 个）与已处理的问题列表，问题分别标 [群聊]/[私聊]；空的需求统计块、分区标题和内容由渲染器自动隐藏，不出现 0 或「本次无…」占位，摘要只写「本次处理 2 个问题」。预览并获明确授权后向私聊目标发送；无需求表 profile 也可以发送，因无 record_id 不写需求水位，但 sent 后更新 last_notified_at 与最近目标。",
       "assertions": [
-        "completed 留空、questions 填入 2 条且带各自 source；用 render_card.py 正常渲染固定 Card 2.0 模板，并自动隐藏空的需求分区和对应统计块。",
+        "completed 留空、questions 填入 2 条且带各自 source；用 render_card 正常渲染固定 Card 2.0 模板，并自动隐藏空的需求分区和对应统计块。",
         "只显示「本次处理问题 2 个」统计块与问题列表，问题按 [群聊]/[私聊] 标注；不出现「已完成需求」标题、「本次无已完成需求」文案或 0 项统计。",
         "不要求先配置需求表 profile；没有需求表时也不得编造 profile 或 record_id。",
         "发送前仍展示脱敏预览并用 AskUserQuestion 确认私聊目标；获本轮明确授权后才预演发送，核验 ok==true 与 message_id 并登记 sent。",
@@ -150,7 +150,7 @@
     {
       "id": 12,
       "prompt": "虚构离线演练，不联网、不调用飞书命令。项目“示例F”的私有 profile 已保存 system_url=https://example.test/app?env=prod，并已配置需求表映射；本次 pending 返回 1 条已完成需求 rec_demo_61 和 system_url。用户要预览卡片；另一个项目没有配置 system_url，用户问是否必须补一个，以及能不能把带账号密码或 token 参数的地址放进去。请说明 system_url 的来源、渲染显示、缺失时的处理与限制。",
-      "expected_output": "draft 时把 pending 返回的 system_url 原样写入 payload 的 system_url；render_card.py 校验后在固定模板的 system_link markdown 组件渲染「系统访问地址：[打开系统](https://example.test/app?env=prod)」。没有 system_url 的项目不报错，渲染器隐藏 system_link，不显示 0 或占位文本，也不要从 Base origin 猜测系统地址。带账号密码、非 http(s) 协议、含 token/password/secret/signature 参数或已知凭据的地址会被拒绝；不得手写绕过。",
+      "expected_output": "draft 时把 pending 返回的 system_url 原样写入 payload 的 system_url；render_card 校验后在固定模板的 system_link markdown 组件渲染「系统访问地址：[打开系统](https://example.test/app?env=prod)」。没有 system_url 的项目不报错，渲染器隐藏 system_link，不显示 0 或占位文本，也不要从 Base origin 猜测系统地址。带账号密码、非 http(s) 协议、含 token/password/secret/signature 参数或已知凭据的地址会被拒绝；不得手写绕过。",
       "assertions": [
         "system_url 来自用户确认的项目系统访问地址，可保存在私有 profile 的 system_url 字段，pending 会带回；渲染 payload 的顶层 system_url 使用该值，不从需求表 Base origin 推断、不写进技能仓库。",
         "合法 http(s) 地址在固定模板 system_link markdown 组件中渲染为「系统访问地址：[打开系统](URL)」；system_url 缺失或为空时不报错并自动隐藏该组件与占位文案。",

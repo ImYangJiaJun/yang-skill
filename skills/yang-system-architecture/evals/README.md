@@ -27,10 +27,11 @@
 
 ## 校验与维护
 
-修改 JSON 后可在仓库根目录运行：
+修改 JSON 后可在仓库根目录运行本仓库的严格校验（会解析技能目录下全部 JSON，并检查结构与链接；无需 Python）：
 
 ```bash
-python -c "import json; [json.load(open(p, encoding='utf-8')) for p in ['skills/yang-system-architecture/evals/evals.json','skills/yang-system-architecture/evals/trigger_queries.json']]; print('JSON OK')"
+# Linux；macOS 用 scripts/validate-skills.mac.sh，Windows 用 scripts\validate-skills.cmd 或 scripts\validate-skills.ps1
+sh scripts/validate-skills.linux.sh --strict
 ```
 
 技能核心流程或术语（如治理等级、模式命名）变更时，同步更新 fixture 与断言。文件保持中文内容与 LF 换行；当前没有自动化执行器，以上协议均为手动流程。

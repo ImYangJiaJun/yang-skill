@@ -6,43 +6,69 @@ on:
 
 jobs:
   validate:
-    name: Validate (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    name: Validate (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        python-version: ["3.12"]
+        os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
-
       - name: Validate skills (strict)
-        run: python scripts/validate-skills.py --strict
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sh scripts/validate-skills.linux.sh --strict ;;
+            macOS) sh scripts/validate-skills.mac.sh --strict ;;
+            Windows) cmd //c "scripts\\validate-skills.cmd --strict" ;;
+          esac
 
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Run native tests
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Linux) bash tests/run.linux.sh ;;
+            macOS) bash tests/run.mac.sh ;;
+            Windows) cmd //c "tests\\run.cmd" ;;
+          esac
 
       - name: Run gate reference self-test
-        run: python skills/yang-system-architecture/scripts/gate_checks.py --self-test
-
-      - name: Parse PowerShell sync script (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
+        shell: bash
         run: |
-          $errors = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $PWD 'scripts/sync-skills.ps1'),
-            [ref]$null,
-            [ref]$errors
+          case "$RUNNER_OS" in
+            Linux) sh skills/yang-system-architecture/scripts/gate_checks.linux.sh --self-test ;;
+            macOS) sh skills/yang-system-architecture/scripts/gate_checks.mac.sh --self-test ;;
+            Windows) cmd //c "skills\\yang-system-architecture\\scripts\\gate_checks.cmd --self-test" ;;
+          esac
+
+      - name: Parse PowerShell scripts (Windows PowerShell 5.1)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $files = @(
+            'scripts/sync-skills.ps1',
+            'scripts/validate-skills.ps1',
+            'tests/run.ps1',
+            'skills/yang-change-notification/scripts/render_card.ps1',
+            'skills/yang-change-notification/scripts/notify_state.ps1',
+            'skills/yang-change-notification/scripts/deploy_notify_hook.ps1',
+            'skills/yang-system-architecture/scripts/gate_checks.ps1',
+            'skills/yang-system-architecture/scripts/skill_feedback.ps1'
           )
-          if ($errors -and $errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Error $_.Message }
-            exit 1
+          $failed = $false
+          foreach ($file in $files) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile(
+              (Join-Path $PWD $file),
+              [ref]$null,
+              [ref]$errors
+            )
+            if ($errors -and $errors.Count -gt 0) {
+              $failed = $true
+              $errors | ForEach-Object { Write-Host "$file`: $($_.Message)" }
+            }
           }
-          Write-Host 'sync-skills.ps1 syntax OK'
+          if ($failed) { exit 1 }
+          Write-Host 'PowerShell 5.1 syntax OK'

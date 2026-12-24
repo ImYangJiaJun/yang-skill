@@ -72,17 +72,17 @@ metadata:
 **触发范围（满足任一即触发）**：规则误报 / 漏报（`false_positive` / `false_negative`）；门禁、校验或同步脚本执行错误（`script_error`）；规则、模板、参考文档互相冲突（`doc_conflict`）；存量旧仓适配指引缺失或与真实仓况不符（`legacy_mapping`）；模板缺口（`template_gap`）；用户纠正本 Skill 的规则或判断（`user_correction`）；其它确属 Skill 自身的问题（`other`）。
 
 **处理流程**：
-1. 触发后立即记录，不阻塞当前交付。首次遇到自动提交未授权时只询问用户一次（见 0.4）：同意则运行 `python skills/yang-system-architecture/scripts/skill_feedback.py setup --enable-auto` 持久化授权后再上报；拒绝则仅保留本地记录，之后不再重复询问。
-2. 记录命令（亦支持 `--json` 从 stdin 读取结构化字段）：
+1. 触发后立即记录，不阻塞当前交付。首次遇到自动提交未授权时只询问用户一次（见 0.4）：同意则运行 `skills/yang-system-architecture/scripts/skill_feedback` 的当前平台入口（Windows 用 `.cmd` 或 `.ps1`，macOS 用 `.mac.sh`，Linux 用 `.linux.sh`；不依赖 Python）`setup --enable-auto` 持久化授权后再上报；拒绝则仅保留本地记录，之后不再重复询问。
+2. 记录命令（亦支持 `--json` 从 stdin 读取结构化字段；下面以 Linux 入口为例，macOS 把 `.linux.sh` 换成 `.mac.sh`，Windows 用 `skills\yang-system-architecture\scripts\skill_feedback.cmd` 或 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File skills\yang-system-architecture\scripts\skill_feedback.ps1`）：
    ```bash
-   python skills/yang-system-architecture/scripts/skill_feedback.py report \
+   sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh report \
      --category false_positive --summary "..." --expected "..." --actual "..." \
      --evidence "skills/yang-system-architecture/references/gate-patterns.md:54" \
      --mode audit \
      --target-profile "backend=yang-base,db=postgresql,frontend=vue3,package_manager=npm,legacy=true"
    ```
    `--category` 取上述类别之一；`--mode` 取第 0.1 节的模式名。
-3. 已授权且 `gh` 可用时自动向 `ImYangJiaJun/yang-skill` 提交脱敏 issue；`gh` 缺失、未登录或网络失败时保持本地 `pending`，不阻塞任务，之后用 `python skills/yang-system-architecture/scripts/skill_feedback.py flush` 重试。`status` 查看队列与授权状态，`--dry-run` 预览上报内容而不真正创建 issue。
+3. 已授权且 `gh` 可用时自动向 `ImYangJiaJun/yang-skill` 提交脱敏 issue；`gh` 缺失、未登录或网络失败时保持本地 `pending`，不阻塞任务，之后用 `sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh flush` 重试。`status` 查看队列与授权状态，`--dry-run` 预览上报内容而不真正创建 issue。`*.core.sh`、`*.awk` 与 `lib/` 是共享实现，不直接调用。
 4. 本地队列位于 `~/.yang-skill/feedback/`（环境变量 `YANG_SKILL_FEEDBACK_HOME` 可覆盖），保存配置与按稳定指纹归档的记录（重复问题合并并递增 `occurrences`，每日自动提交上限默认 10 条可配置）。脚本绝不写入目标项目或 Skill 安装目录。
 
 **隐私白名单**：仅允许 Skill 名称/版本、运行模式、问题类别、脱敏后的症状/期望/实际、Skill 仓库内相对路径证据，以及白名单 target profile 字段（`backend`、`db`、`frontend`、`package_manager`、`legacy`）。严禁携带目标项目名、绝对路径、源码片段、日志、凭据、邮箱与业务数据；脚本会对自由文本再做脱敏兜底。
@@ -189,7 +189,7 @@ frontend/src/
 
 > **棘轮铁律**：存量历史违规必须用**精确相等棘轮**并锁定**违规身份**（如 `set[(rule_id, filepath, target_or_fingerprint)]` 或按规则的 `dict[filepath, set[fingerprint]]`），通过集合差判定新增/消除；`dict[filepath, count]` 只能防跨文件搬移，无法识别同文件「删 A 补 B」，仅可作过渡方案并登记风险；禁用全局 `<=`。每清掉一批同步收紧基线，防止「删 A 处补回 B 处」静默回潮。
 >
-> 门禁正则防绕过细节与自测脚手架见 [references/gate-patterns.md](references/gate-patterns.md)；可执行参考函数（字面量扫描/剥离、`super::` 解析、SQL 迁移登记、违规身份棘轮）见 `skills/yang-system-architecture/scripts/gate_checks.py --self-test`。
+> 门禁正则防绕过细节与自测脚手架见 [references/gate-patterns.md](references/gate-patterns.md)；可执行参考函数（字面量扫描/剥离、`super::` 解析、SQL 迁移登记、违规身份棘轮）见 `skills/yang-system-architecture/scripts/gate_checks` 的平台入口（`.cmd`/`.ps1`/`.mac.sh`/`.linux.sh`），运行 `--self-test`。
 
 ---
 
@@ -294,4 +294,4 @@ frontend/src/
 - [ ] `cargo test --lib --locked` 全绿且用例数不低于治理前；`cargo test --tests --no-run --locked -j 2` 确认全部集成测试可编译（有测试库环境时跑完真实 DB/Redis 集成与既有 parity 套件）
 - [ ] 前端完整检查链（`typecheck` + `lint` + `test` + `build` + 项目既有契约校验）全绿，`features/` 零 `as never` 契约绕过
 - [ ] 等价性快照 diff 零意外漂移；每条新门禁/新守卫完成过摘除式变异检验（记录了变红输出）；**独立对抗复核**（由未参与实施的只读视角——独立子代理或同事——按审计报告模板交叉复核）的阻断项已清零或明确列为待用户决策项
-- [ ] 本轮若发现 Skill 自身问题（误报/漏报、脚本错误、规则/模板冲突、旧仓适配缺失、用户纠正），已按第 0.6 节通过 `skill_feedback.py` 记录/提交（或在交付物中说明 pending 及原因）
+- [ ] 本轮若发现 Skill 自身问题（误报/漏报、脚本错误、规则/模板冲突、旧仓适配缺失、用户纠正），已按第 0.6 节通过 `skill_feedback` 的平台入口记录/提交（或在交付物中说明 pending 及原因）

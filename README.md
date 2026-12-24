@@ -40,8 +40,8 @@
 - `references/deliverable-templates.md` — audit / design / verify 模式的交付物模板与例外登记表。
 - `references/gate-patterns.md` — `check_architecture.py` / `run_ci.py` 编写与防绕过模式（嵌套块注释、`super::` 深度解析、前端路径归一化、棘轮函数、过滤串假绿、SQL 迁移精确登记）。
 - `references/contract-and-worker-templates.md` — `WorkerLifecycle`（零外部依赖并发 join）、本地 `OwnedTask<T>`、`worker_guard` 监督示意、`examples/openapi-dump.rs` + `dump_openapi.py`、跨 React/Vue 通用 `typed-client.ts` 完整实现。
-- `scripts/gate_checks.py` — Tier A/B 门禁参考函数（字面量扫描与剥离、`super::` 深度解析、SQL 迁移精确登记、违规身份棘轮等），运行 `python skills/yang-system-architecture/scripts/gate_checks.py --self-test` 自检。
-- `scripts/skill_feedback.py` — Skill 运行期自反馈工具：本地队列、脱敏兜底、按稳定指纹去重并递增 `occurrences`、`gh` 自动提交与 `pending` 失败回退；支持 `report`（flag 或 `--json` stdin）、`setup --enable-auto`、`flush`、`status` 与 `--dry-run`，通常由 §0.6 协议自动触发。
+- `scripts/gate_checks` — Tier A/B 门禁参考函数（字面量扫描与剥离、`super::` 深度解析、SQL 迁移精确登记、违规身份棘轮等），平台入口为 `.cmd` / `.ps1` / `.mac.sh` / `.linux.sh`（共享实现 `.core.sh` / `.awk` 与 `lib/`），运行 `--self-test` 自检，不依赖 Python。
+- `scripts/skill_feedback` — Skill 运行期自反馈工具（平台入口同上）：本地队列、脱敏兜底、按稳定指纹去重并递增 `occurrences`、`gh` 自动提交与 `pending` 失败回退；支持 `report`（flag 或 `--json` stdin）、`setup --enable-auto`、`flush`、`status` 与 `--dry-run`，通常由 §0.6 协议自动触发。
 - `evals/` — 5 条行为评测用例与 20 条触发边界查询夹具（尚未实测，协议见 `evals/README.md`）。
 
 ### `yang-business-clarification`
@@ -67,19 +67,19 @@
 部署完成后的飞书 Card 2.0 变更通知：用固定模板与脚本消除每次格式不一致，也不用每次都交代“用 JSON 2.0 card”。核心内容：
 
 - **两个入口**：`draft` 为默认入口，只在当前回复交付已完成需求候选、已处理问题候选、校验后的卡片预览与发送目标清单；`send` 仅在本轮明确授权后向获准目标发送（私聊与群聊分别授权），`confirmation_required` 或退出码 10 也不自动确认。
-- **固定卡片 + 脚本渲染**：`scripts/render_card.py` 用 payload 填充 `assets/change-card.json`（Card 2.0，≤200 元素、≤30KB、占位符无残留、固定 `completed_items` 与 `system_link` 两个 markdown 组件仅承载转义标题/校验过的记录链接/校验过的系统访问地址、其余动态文本仅 `plain_text`、禁用 `lark_md` 标签、疑似密钥/令牌扫描），输出卡片 JSON 与 `content_hash`；不允许手写卡片 JSON，也不自动降级到 Card 1.0 或纯文本。
+- **固定卡片 + 脚本渲染**：`scripts/render_card` 平台入口（Windows `.cmd`/`.ps1`、macOS `.mac.sh`、Linux `.linux.sh`）用 payload 填充 `assets/change-card.json`（Card 2.0，≤200 元素、≤30KB、占位符无残留、固定 `completed_items` 与 `system_link` 两个 markdown 组件仅承载转义标题/校验过的记录链接/校验过的系统访问地址、其余动态文本仅 `plain_text`、禁用 `lark_md` 标签、疑似密钥/令牌扫描），输出卡片 JSON 与 `content_hash`；不允许手写卡片 JSON，也不自动降级到 Card 1.0 或纯文本。
 - **内容只读**：已完成需求来自用户确认的需求表，按项目保存私有 profile（`source_kind` 支持 Base / Sheet / manual，`completion_kind` 支持 checkbox / select / text），不假设所有表都是 `IT处理完成`；首次接入需只读字段并确认映射、由用户确认历史基线，用 `record_id` 水位筛出本次候选。标准 Base 来源且 profile 含来源域名 `origin`（有则含 `view_id`）时，`pending` 附带记录链接 `record_url`，卡片把已完成标题显示为可点击链接；电子表格选区链接、手工清单或无法取得时不附链接、不报错。profile 可保存用户确认的系统访问地址 `system_url`，`pending` 会带回并在卡片显示为「系统访问地址：[打开系统](URL)」；缺失时自动隐藏，不从 Base origin 推断，拒绝账号密码、不安全字符与凭据参数。已处理问题来自获准会话与时间窗口，且必须经用户确认“本次已处理”；问题文本只写问题本身，不加“已在本次部署调整/处理”等状态后缀（列入列表即表示已处理）；每条可填核实的 `source_name`，在卡片显示为 `[群聊·群名]` 或 `[私聊·姓名]`（无法核实则退回 `[群聊]`/`[私聊]`）；私聊来源默认不进群聊卡片，明确同意后才可共享（届时姓名也会显示，需提醒用户）。跨来源同题先列候选请用户确认，确认后只保留在已完成需求区、不重复计数；只有单侧内容时固定模板照常发送，空的分区与统计块自动隐藏，摘要只提及实际存在的内容（两侧都空则拒绝渲染）。绝不回写需求表或代填验收。
-- **投递防重与状态**：`scripts/notify_state.py` 在仓库外私有目录维护 profile、水位、投递记录、最近对象与上次通知时间；每次用 AskUserQuestion 确认目标（最近对象放首位），核实 `open_id`/`chat_id`，`--dry-run` 预演后用确定性幂等键发送，按 `pending → sent / failed / unknown` 登记；已有成功回执不重发，结果不明先核对、不换新键盲重试，只有 `sent` 才更新水位与最近对象；更正优先 `im messages patch`。
-- **部署提醒 hook**：仓库根 `hooks/hooks.json` 注册 Claude Code 插件 `PostToolUse`（`Bash|PowerShell`，15 秒超时），执行 `deploy*.(ps1|sh)` 成功且非 `-WhatIf`/`--dry-run`、非只读命令、非后台、无失败标记时，注入一次 `additionalContext` 提醒（同 `session_id + prompt_id` 去重）；只提醒不发送、不弹窗，CI、手工终端、其它工具和后台运行不触发。同步脚本只分发 skills，不包含插件 hook；已安装插件目录若是副本，需要更新插件副本并重启 Claude Code。
+- **投递防重与状态**：`scripts/notify_state` 平台入口在仓库外私有目录维护 profile、水位、投递记录、最近对象与上次通知时间；每次用 AskUserQuestion 确认目标（最近对象放首位），核实 `open_id`/`chat_id`，`--dry-run` 预演后用确定性幂等键发送，按 `pending → sent / failed / unknown` 登记；已有成功回执不重发，结果不明先核对、不换新键盲重试，只有 `sent` 才更新水位与最近对象；更正优先 `im messages patch`。
+- **部署提醒 hook**：仓库根 `hooks/hooks.json` 注册 Claude Code 插件 `PostToolUse`（`Bash|PowerShell`，15 秒超时），调用跨平台分发入口 `deploy_notify_hook.sh`（Windows/Git Bash 转 `.ps1`，macOS/Linux 转 `.mac.sh`/`.linux.sh`；也可直接调用对应平台入口），执行 `deploy*.(ps1|sh)` 成功且非 `-WhatIf`/`--dry-run`、非只读命令、非后台、无失败标记时，注入一次 `additionalContext` 提醒（同 `session_id + prompt_id` 去重）；只提醒不发送、不弹窗，CI、手工终端、其它工具和后台运行不触发。同步脚本只分发 skills，不包含插件 hook；已安装插件目录若是副本，需要更新插件副本并重启 Claude Code。
 
 按需加载的参考文件、脚本与资产：
 
 - `references/content-sources.md` — 只读整理内容：需求表 profile 与不同字段格式适配、Base 记录链接与电子表格选区链接的差异、分页与规范化、水位与首次基线、授权会话问题候选与隐私约束。
 - `references/card-delivery.md` — payload、渲染校验、目标确认与授权、幂等键/预演/发送/回读、状态流转、更正清理与 hook 限制。
 - `assets/change-card.json` — 固定 Card 2.0 模板（绿色标题“部署完成通知”、统计块、已完成需求（可附记录链接）、已处理问题、系统访问地址（有则）、部署信息与 AI 代发说明）。
-- `scripts/render_card.py`、`scripts/notify_state.py`、`scripts/deploy_notify_hook.py` — 仅依赖 Python 3 标准库：渲染校验、私有状态与水位、部署提醒 hook。
+- `scripts/render_card.*`、`scripts/notify_state.*`、`scripts/deploy_notify_hook.*` — 原生平台脚本（`.ps1` / `.cmd` / `.mac.sh` / `.linux.sh`，共享 `.core.sh` / `.awk` 与 `lib/`），不依赖 Python/Perl/Node：渲染校验、私有状态与水位、部署提醒 hook（hook 入口 `deploy_notify_hook.sh` 自动分发）。
 - `evals/` — 13 条离线行为评测与 12 条触发边界查询夹具（尚未实测）。
-- `tests/test_change_notification.py` — 渲染、状态流转与 hook 的单测，使用临时目录，不发送真实消息。
+- `tests/` — 原生跨平台测试运行器 `tests/run.*` 与 `tests/suites/`，使用临时目录，不发送真实消息。
 
 ## 安装
 
@@ -96,7 +96,7 @@
 
 ```powershell
 git clone --depth 1 https://github.com/ImYangJiaJun/yang-skill.git D:\code\yang-skill
-pwsh -File D:\code\yang-skill\scripts\sync-skills.ps1 -Targets codex -CreateTargets
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\yang-skill\scripts\sync-skills.ps1 -Targets codex -CreateTargets
 ```
 
 或使用官方的 `skill-installer` 技能（已安装时）：
@@ -108,59 +108,59 @@ python <skills 目录>/skill-installer/scripts/install-skill-from-github.py \
   --dest ~/.codex/skills
 ```
 
-`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification` 或 `skills/yang-change-notification`；需要全部技能时用 `sync-skills.ps1` / `sync-skills.sh` 挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。
+`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification` 或 `skills/yang-change-notification`；需要全部技能时用 `sync-skills.cmd` / `sync-skills.ps1`（Windows）或 `sync-skills.mac.sh` / `sync-skills.linux.sh`（macOS/Linux）挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。
 
 ### Gemini / Antigravity
 
 ```powershell
 git clone --depth 1 https://github.com/ImYangJiaJun/yang-skill.git D:\code\yang-skill
-pwsh -File D:\code\yang-skill\scripts\sync-skills.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\code\yang-skill\scripts\sync-skills.ps1
 ```
 
-### Windows：Junction 挂载（`sync-skills.ps1`）
+### Windows：Junction 挂载（`sync-skills.ps1` / `sync-skills.cmd`）
 
 ```powershell
 git clone --depth 1 https://github.com/ImYangJiaJun/yang-skill.git D:\code\yang-skill
-pwsh -NoProfile -Command "& 'D:\code\yang-skill\scripts\sync-skills.ps1' -Targets claude,agents"
+powershell -NoProfile -Command "& 'D:\code\yang-skill\scripts\sync-skills.ps1' -Targets claude,agents"
 ```
 
-`sync-skills.ps1` 把 `skills/*` 以 Junction 方式挂到各工具的技能目录，之后改本仓库即时对所有工具生效。
+也可在 cmd 中运行 `D:\code\yang-skill\scripts\sync-skills.cmd -Targets claude,agents`（薄包装，内部调用 `powershell.exe`，仅需 Windows PowerShell 5.1）。`sync-skills.ps1` 把 `skills/*` 以 Junction 方式挂到各工具的技能目录，之后改本仓库即时对所有工具生效。
 
-- 默认目标为 `claude,agents,gemini`（不含 `codex`，需显式 `-Targets codex`；通过 `pwsh -File` 调用时一次只能传一个目标，多目标请用上方 `-Command` 形式或在 PowerShell 会话内直接执行脚本）。
+- 默认目标为 `claude,agents,gemini`（不含 `codex`，需显式 `-Targets codex`；通过 `-File` 调用时一次只能传一个目标，多目标请用上方 `-Command` 形式或在 PowerShell 会话内直接执行脚本）。
 - Codex 目录优先取环境变量 `CODEX_HOME`，未设置时使用 `$HOME\.codex\skills`。
 - 目标技能目录不存在时默认跳过；加 `-CreateTargets` 自动创建。
 - `-WhatIf` 只打印计划；`-Remove` 只删除指向本仓库技能目录的 Junction，其他路径保留并提示人工确认。
 
-### macOS / Linux：符号链接挂载（`sync-skills.sh`）
+### macOS / Linux：符号链接挂载（`sync-skills.mac.sh` / `sync-skills.linux.sh`）
 
 ```bash
 git clone --depth 1 https://github.com/ImYangJiaJun/yang-skill.git ~/yang-skill
-bash ~/yang-skill/scripts/sync-skills.sh                              # 默认 claude,agents,gemini
-bash ~/yang-skill/scripts/sync-skills.sh --targets claude,agents,codex # codex 走 ${CODEX_HOME:-$HOME/.codex}/skills
-bash ~/yang-skill/scripts/sync-skills.sh --create-targets
-bash ~/yang-skill/scripts/sync-skills.sh --dry-run
-bash ~/yang-skill/scripts/sync-skills.sh --remove
+sh ~/yang-skill/scripts/sync-skills.mac.sh --targets claude,agents,gemini  # macOS；Linux 改用 sync-skills.linux.sh
+sh ~/yang-skill/scripts/sync-skills.mac.sh --create-targets --dry-run      # 预演；去掉 --dry-run 执行
+sh ~/yang-skill/scripts/sync-skills.mac.sh --remove
+# 兼容入口 sync-skills.sh 会按 uname 自动转到 .mac.sh / .linux.sh
 ```
 
 选项：`-t, --targets LIST`（默认 `claude,agents,gemini`）、`--repo PATH`、`--create-targets`、`--remove`、`-n, --dry-run`。与 PowerShell 版语义一致：只创建指向本仓库技能目录的符号链接，`--remove` 只移除指向本仓库的链接，其他路径保留。
 
 ## 验证与评测
 
-仓库自带仅依赖 Python 3 标准库的检查与反馈工具（无需第三方依赖）：
+仓库自带不依赖 Python/Perl/Node 的原生跨平台检查与反馈工具：
 
 ```bash
-python scripts/validate-skills.py --strict
-python -m unittest discover -s tests -v
-python skills/yang-system-architecture/scripts/gate_checks.py --self-test
-python skills/yang-system-architecture/scripts/skill_feedback.py --help
+# Linux；macOS 把 .linux.sh 换成 .mac.sh；Windows 用 scripts\validate-skills.cmd 或 scripts\validate-skills.ps1
+sh scripts/validate-skills.linux.sh --strict
+bash tests/run.linux.sh
+sh skills/yang-system-architecture/scripts/gate_checks.linux.sh --self-test
+sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh --help
 ```
 
-- `validate-skills.py --strict`：校验结构、frontmatter、本地 Markdown 链接、技能内 JSON 与插件清单一致性；`--strict` 把警告也视为失败。
-- `unittest`：`validate-skills.py`、`gate_checks.py`、`skill_feedback.py`（`tests/test_skill_feedback.py`）以及 `yang-change-notification` 三个脚本与 `hooks/hooks.json`（`tests/test_change_notification.py`）的回归单测；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue。
-- `gate_checks.py --self-test`：门禁参考函数的正反例自检（字面量扫描与剥离、`super::` 解析、SQL 迁移精确登记、违规身份棘轮等）。
-- `skill_feedback.py --help`：查看自反馈命令（`report` / `setup` / `flush` / `status` / `--dry-run`）；也可用 `skill_feedback.py status` 查看本地队列与授权状态，不会联网或写入目标项目。
+- `validate-skills --strict`（平台入口）：校验结构、frontmatter、本地 Markdown 链接、技能内 JSON 与插件清单一致性；`--strict` 把警告也视为失败。
+- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具与 `yang-change-notification` 三个脚本、`hooks/hooks.json` 及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）。
+- `gate_checks --self-test`（平台入口）：门禁参考函数的正反例自检（字面量扫描与剥离、`super::` 解析、SQL 迁移精确登记、违规身份棘轮等）。
+- `skill_feedback --help`（平台入口）：查看自反馈命令（`report` / `setup` / `flush` / `status` / `--dry-run`）；也可用 `status` 查看本地队列与授权状态，不会联网或写入目标项目。
 
-上述检查由 GitHub Actions 工作流 `.github/workflows/validate.yml` 在 Ubuntu / Windows + Python 3.12 双平台自动执行（Windows 额外解析 `scripts/sync-skills.ps1` 语法）。
+上述检查由 GitHub Actions 工作流 `.github/workflows/validate.yml` 在 Ubuntu / macOS / Windows 三平台自动执行（不使用 `setup-python`；Windows 额外用 PowerShell 5.1 解析全部 `.ps1` 脚本语法）。脚本约定：每个逻辑脚本提供 `.cmd` / `.ps1` / `.mac.sh` / `.linux.sh` 入口，共享 `.core.sh` / `.awk` / `lib/` 实现，按环境选择入口。
 
 `skills/yang-system-architecture/evals/` 提供 5 条行为评测用例与 20 条触发边界查询夹具，但**尚未运行任何模型评测，也没有已测得的分数或结论**；手动执行协议见 `skills/yang-system-architecture/evals/README.md`。
 
@@ -168,7 +168,7 @@ python skills/yang-system-architecture/scripts/skill_feedback.py --help
 
 ## 自反馈与自我进化
 
-`yang-system-architecture` 在使用中暴露的 **Skill 自身问题**（规则误报/漏报、门禁/校验/同步脚本报错、规则与模板/参考冲突、旧仓适配指引缺失、模板缺口、用户纠正）应由代理按 `SKILL.md` §0.6 当场通过 `scripts/skill_feedback.py` 记录并上报；目标项目自身的架构债务、普通业务 Bug、依赖或环境问题不在上报范围。
+`yang-system-architecture` 在使用中暴露的 **Skill 自身问题**（规则误报/漏报、门禁/校验/同步脚本报错、规则与模板/参考冲突、旧仓适配指引缺失、模板缺口、用户纠正）应由代理按 `SKILL.md` §0.6 当场通过 `skills/yang-system-architecture/scripts/skill_feedback` 的当前平台入口记录并上报；目标项目自身的架构债务、普通业务 Bug、依赖或环境问题不在上报范围。
 
 - 触发后代理立即记录，默认只写本机队列，不阻塞当前任务；首次自动提交前须获得用户一次授权（`setup --enable-auto` 持久化），拒绝授权时仍保留本地记录，不再重复询问。
 - 本地目录默认 `~/.yang-skill/feedback/`（可用环境变量 `YANG_SKILL_FEEDBACK_HOME` 覆盖），保存 `config.json` 与按稳定指纹归档的记录；绝不写入目标项目或 Skill 安装目录。
@@ -178,32 +178,34 @@ python skills/yang-system-architecture/scripts/skill_feedback.py --help
 - 限制：自动触发依赖宿主代理遵守 `SKILL.md` §0.6；若代理在调用脚本前异常退出，本轮无法补报（宿主生命周期 hook 属后续工作）。
 
 ```bash
+# 以下为 Linux 入口；macOS 改为 .mac.sh，Windows 用 scripts\skill_feedback.cmd 或 .ps1
 # 记录一条 Skill 自身问题（--json 可从 stdin 读取结构化字段）
-python skills/yang-system-architecture/scripts/skill_feedback.py report \
+sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh report \
   --category false_positive --summary "..." --expected "..." --actual "..." \
   --evidence "skills/yang-system-architecture/references/gate-patterns.md:54" \
   --mode audit \
   --target-profile "backend=yang-base,db=postgresql,frontend=vue3,package_manager=npm,legacy=true"
 # 首次授权自动提交（持久化，之后不再询问用户）
-python skills/yang-system-architecture/scripts/skill_feedback.py setup --enable-auto
+sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh setup --enable-auto
 # 查看本地队列/授权状态，重试 pending，或预览上报而不真正创建 issue
-python skills/yang-system-architecture/scripts/skill_feedback.py status
-python skills/yang-system-architecture/scripts/skill_feedback.py flush
-python skills/yang-system-architecture/scripts/skill_feedback.py report --dry-run ...
+sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh status
+sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh flush
+sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh report --dry-run ...
 ```
 
 ## 维护约定
 
 - 本仓库是唯一事实源；各 Agent 工具目录只放 Junction / 符号链接，不放副本。
 - 新增技能：`skills/<name>/SKILL.md`，`name` 使用小写 kebab-case 且必须与目录名一致；frontmatter 允许字段为 `name`、`description` 及可选的 `metadata` / `license` / `compatibility` / `allowed-tools`；`description` 只描述触发条件、不复述流程。
-- 校验规则（`scripts/validate-skills.py`）：`description` 超过 1024 字符报错、超过 500 字符告警；正文超过 500 行告警（不含 frontmatter）；检查技能目录内所有 Markdown 的本地链接与 JSON 可解析性；校验 `.claude-plugin/` 清单的 semver 与 marketplace 版本一致性。
+- 校验规则（`scripts/validate-skills` 平台入口）：`description` 超过 1024 字符报错、超过 500 字符告警；正文超过 500 行告警（不含 frontmatter）；检查技能目录内所有 Markdown 的本地链接与 JSON 可解析性；校验 `.claude-plugin/` 清单的 semver 与 marketplace 版本一致性。
+- 脚本约定：不要引入 Python/Perl/Node 运行时依赖；每个逻辑脚本提供 `.ps1`（Windows PowerShell 5.1）、`.cmd`（薄包装）、`.mac.sh`、`.linux.sh` 入口，共享实现放 `.core.sh` / `.awk` / `lib/`；`.ps1`、`.cmd` 为 CRLF，其余 LF；skill 内共享库复制到该 skill 的 `scripts/lib/`。
 - 重参考放 `references/`，并在正文写明「何时读它」；正文建议保持在 500 行以内。
-- 每次改动后运行 `scripts/validate-skills.py --strict`（以及上节列出的其他检查）。
+- 每次改动后运行 `scripts/validate-skills` 平台入口的 `--strict`（以及上节列出的其他检查）。
 - 发布技能变更时同步提升 `.claude-plugin/plugin.json` 版本，并与 `.claude-plugin/marketplace.json` 中的插件版本保持一致，同时更新 `CHANGELOG.md`。
 - 自反馈相关单测必须使用临时 `YANG_SKILL_FEEDBACK_HOME` 与假 `gh`，严禁在测试或 CI 中创建真实 issue；真实配置与待提交队列保存在仓库外（默认 `~/.yang-skill/feedback/`），不得提交到本仓库。
 - `evals/` 夹具尚未实测，在真实运行并记录结果前不得填写通过率或评分；业务澄清评测必须禁用真实资源，只把 `prompt` 交给执行者并分别做加载/不加载技能的对照。
 - `yang-business-clarification` 的文档、模板与夹具只使用虚构脱敏样例，不写真实业务案例、账号或生产链接；实际连接飞书需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿，外部写入须获本轮明确授权且默认不代填、不代验收。
-- `yang-change-notification` 同样只用虚构脱敏样例，不写入真实表链接、账号、令牌或聊天原文；私有状态与临时 payload/卡片只放仓库外目录；测试与 CI 禁止发送真实消息。插件 hook 配置在仓库根 `hooks/hooks.json`，不在 `validate-skills.py` 扫描范围内，改动时由 `tests/test_change_notification.py` 校验路径、matcher、超时与脚本行为；hook 只提醒、不发送，且仅 Claude Code 生效。
+- `yang-change-notification` 同样只用虚构脱敏样例，不写入真实表链接、账号、令牌或聊天原文；私有状态与临时 payload/卡片只放仓库外目录；测试与 CI 禁止发送真实消息。插件 hook 配置在仓库根 `hooks/hooks.json`，不在技能校验扫描范围内，改动时由 `tests/suites/change_notification.sh` 校验路径、matcher、超时与脚本行为；hook 只提醒、不发送，且仅 Claude Code 生效。
 
 ## 许可
 

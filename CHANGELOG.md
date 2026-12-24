@@ -2,6 +2,18 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.5.0] - 2026-12-24
+
+### Changed
+
+- 全部仓库与技能脚本改为原生跨平台实现，不再依赖 Python/Perl/Node 运行时：每个逻辑脚本提供 `.ps1`（Windows PowerShell 5.1）、`.cmd`（薄包装）、`.mac.sh`、`.linux.sh` 平台入口，共享实现为 `.core.sh` / `.awk`（POSIX 仅使用 sh/awk/系统命令）与 `scripts/lib/`（PowerShell 公共函数 `yang_common.ps1` + `posix.sh` + `json.awk`，各技能独立复制一份以便单独同步）；SKILL 文档按当前系统自动选择入口。
+- 迁移范围：`scripts/validate-skills.*`、`scripts/sync-skills.*`（含兼容入口 `sync-skills.sh`）、`yang-system-architecture` 的 `gate_checks.*` 与 `skill_feedback.*`、`yang-change-notification` 的 `render_card.*`、`notify_state.*` 与 `deploy_notify_hook.*`；原有 Python 实现移除。
+- 部署提醒 hook：`hooks/hooks.json` 改为调用跨平台分发入口 `deploy_notify_hook.sh`（Windows/Git Bash 转 `deploy_notify_hook.ps1`，macOS/Linux 转 `.mac.sh`/`.linux.sh`），修复无真实 Python 的 Windows 机器上 `python` 命中 Microsoft Store 占位程序导致 hook 以退出码 49 失败的问题；hook 始终退出 0 且静默，仍只提醒不发送。
+- 测试与 CI：以原生跨平台测试运行器 `tests/run.*` + `tests/suites/` 替换 Python `unittest`；GitHub Actions 改为 Ubuntu / macOS / Windows 三平台矩阵，不再安装 Python；`.gitattributes` 增加 `*.cmd` CRLF 与 `*.sh`/`*.awk` LF 约束。
+- 修复 `scripts/sync-skills.ps1` 在 Windows PowerShell 5.1 下通过 `-File` / `.cmd` 调用时因参数默认值中的 `$PSScriptRoot` 为空而失败的问题。
+- 文档同步更新平台入口、安装/验证命令与隐私边界说明（`README.md`、`CLAUDE.md`、各技能 `SKILL.md`/`references/`、`evals/README.md`）。
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：插件版本提升至 `1.5.0`。
+
 ## [1.4.0] - 2026-12-24
 
 ### Added
