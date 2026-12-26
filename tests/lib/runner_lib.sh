@@ -502,6 +502,9 @@ run_tool() {
         skill_feedback|skill-feedback)
             run_tool_base "$YANG_TEST_REPO/skills/yang-system-architecture/scripts/skill_feedback" "$@"
             ;;
+        multi_host|multi-host)
+            run_tool_base "$YANG_TEST_REPO/skills/yang-multi-host-collab/scripts/multi_host" "$@"
+            ;;
         *)
             _run_missing "unknown tool $_rt_name"
             return 127

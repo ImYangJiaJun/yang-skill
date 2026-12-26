@@ -1,6 +1,6 @@
 # yang-skill
 
-个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，基于飞书问卷的业务需求澄清与确认流程，以及部署完成后的飞书 Card 2.0 变更通知流程。
+个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，基于飞书问卷的业务需求澄清与确认流程，部署完成后的飞书 Card 2.0 变更通知流程，以及 Windows 多机资源感知任务分发、跨机 Handoff 与批量编排流程。
 
 一份仓库事实源，Claude Code / Codex / Gemini / Antigravity 等多套 Agent 工具都能直接拉取。
 
@@ -18,6 +18,10 @@
 | 「答卷回收后口径冲突、有人代答」「群回复里还有未决项，需要二次确认」 | `yang-business-clarification` |
 | 「部署完成后用 Card 2.0 通知改了哪些」「这次已完成需求和已处理问题发私聊/群聊」「不想每次重复说用 JSON 2.0 card」 | `yang-change-notification` |
 | 「每次 deploy 跑完自动提醒我问要不要发变更通知卡片、发给谁」 | `yang-change-notification`（Claude Code 插件 hook） |
+| 「这几台 Windows 开发机谁有空跑测试」「按 Argus 资源把 cargo test / 编译脚本分发出去」 | `yang-multi-host-collab`（`dispatch` / `status`） |
+| 「我要关机，把这边的任务交给另一台机器的新窗口继续」「跨机交接怎么确认对方收到」 | `yang-multi-host-collab`（`handoff` / `sessions`） |
+| 「多个需求有依赖、文件可能冲突，分批分到多台电脑跑」 | `yang-multi-host-collab`（`batch`） |
+| 「master 能不能自动推」「部署前要停一下确认」「临时分支能不能自动删」 | `yang-multi-host-collab`（`guard` 与 Git 护栏） |
 
 ## 技能列表
 
@@ -61,6 +65,24 @@
 - `references/decision-reconciliation.md` — 答卷与群内回复核对：按 `qid` 对齐答案、冲突/未决项、二次确认草稿与可验证验收条件。
 - `assets/questionnaire-card.json`、`assets/follow-up-card.json` — 首张问卷卡片与群内二次确认卡片 JSON 模板。
 - `evals/` — 离线行为评测与触发边界夹具（尚未实测）。
+
+### `yang-multi-host-collab`
+
+多台已通过 Orca 配对的 Windows 开发机之间的资源感知任务分发、跨机 Handoff、批量编排与 Git 自动化护栏（第一期仅 Windows；macOS/Linux 入口只返回 `platform_unsupported`）。核心内容：
+
+- **路由与环境预检**：`route` 按“确认类（push master/部署/发布）→ 批量 → 需推理 → 已知纯命令 → 未知”给出分类，不把任何任务判成“本机专属”；远端视为完整等价开发环境。`preflight` 检查仓库/工作树、按生态检查工具链（缺失阻塞 `toolchain_missing`，不擅自安装）、检查 `config.toml`（已有保留；`--require-config` 时仅可按模板自建到远端临时工作树并记录 `sourceTemplate`/`sha256`，不提交）、检查声明依赖（真实敏感文件缺失只输出 `sensitive_file_missing` 并通知用户，不自动复制，其余任务继续）。
+- **能力一 · 资源调度分发（`status` / `dispatch`）**：资源状态来自 Argus（`argus.exe --mcp` stdio，本机直连、远端经 Orca 终端；不可用回退 `orca diagnostics memory` 并标注 `source` 与 `warning`，不把诊断当心跳）。估算先查仓外校准库（repo+command+toolchain），否则规则默认；门槛 `availableMiB ≥ 估算 + reserve_mib`、`diskFreeMiB ≥ target 估算 + disk_reserve_mib`、每主机重型槽位 `< max_heavy_per_host`（默认 1）。默认只出 plan；`--execute` 才建远端 worktree、经 Orca 终端执行 PowerShell 作业（零 LLM token），记录退出码/耗时/进程峰值/最小空闲/target 大小，成功写校准并清理，失败/阻塞保留现场并报告。读回采用短 `MH_CHUNK` 分块协议，避免 Orca 终端长行折行。
+- **能力二 · 跨机 Handoff（`handoff` / `sessions`）**：默认 `--plan`；执行时在非保护 `handoff/*` 分支生成通过过滤的 WIP 提交（阻塞 `.env`、私钥、凭据文件、>5MiB 与敏感内容）并自动 push；远端 fetch 后创建 worktree（实际分支可能带前缀）、预检、用 `orca agent launch --surface terminal` 启动独立 Claude（不是本机 Run 托管的 worker，关机不影响它）；就绪后以 `--body-file` 发送包含强制回执协议的简报（远端先 `orchestration check --terminal <handle>` 取消息 id，再 `orchestration reply`；否则只在终端打印、发送方超时退出 6），发送方核对 ACK 后才记 `acked`；批量交接用 `--batch-file` 逐项独立回执，支持 `sessions` 只读枚举/读取本机活跃 Orca 会话。
+- **能力三 · 批量编排（`batch`）**：`tasks-file` 拆解为 DAG，默认只 plan；自动发现文件重叠并把后者串行化、Kahn 拓扑排序、报告未知依赖/环；`--execute` 才调用 `orca orchestration run-create`、`task-create --deps --run`，按依赖用 `worker-start --on <目标环境>` 启动（默认最多 4 个并发），`task-list` 轮询并以退出码区分失败/超时/阻塞；可 `--resume --run-id`。提醒：Run/协调器仍在本机 Orca，关机离场必须走 handoff，不能用批量编排。
+- **Git 护栏（`guard`）**：master 仅允许自动本地 commit/merge；push master 与任何部署/发布必须停下展示 diff/提交，当前轮明确确认后 `--confirm` 执行一次；master 的 force/reset/delete 永远拒绝（退出 12）。非 master 自动 create/commit/push/worktree，删除只允许自动化创建或已证明合并入 master 的分支（`--auto-created`/`--merged`），普通未合并分支保留并等确认。说明 Orca 分支前缀与 `worktree rm --delete-branch` 未合并时保留（需显式 `git branch -D` + `git push origin --delete`）；三层兜底：脚本护栏 + 本地 pre-push hook（建议配置）+ Gitea 服务端保护（强烈建议）。
+- **状态与边界**：全部队列/校准/交接记录/批量状态/配置在仓库外 `%LOCALAPPDATA%\yang-skill\multi-host\`（`YANG_MULTI_HOST_HOME` 可覆盖），不保存凭据、不把简报/日志写入仓库；默认只读/plan，实际执行需要明确授权；不新建 MCP。
+
+按需加载的参考文件、脚本与资产：
+
+- `references/routing-and-preflight.md`、`dispatch.md`、`handoff.md`、`batch.md`、`git-guard.md`、`platform-notes.md` — 路由/预检、资源调度、交接回执、批量编排、护栏策略、实测平台事实。
+- `scripts/multi_host` 平台入口（`.ps1` / `.cmd` 为 Windows 实现与薄包装；`.core.sh` / `.mac.sh` / `.linux.sh` 本期返回 `platform_unsupported`，退出 2），零 Python/Perl/Node 依赖。
+- `evals/` — 8 条离线行为评测与 20 条触发边界查询夹具（尚未实测）。
+- 设计页 `docs/multi-host-collab-design.html` — 离线可开的设计与流程图（含实测基线与排期）。
 
 ### `yang-change-notification`
 
@@ -108,7 +130,7 @@ python <skills 目录>/skill-installer/scripts/install-skill-from-github.py \
   --dest ~/.codex/skills
 ```
 
-`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification` 或 `skills/yang-change-notification`；需要全部技能时用 `sync-skills.cmd` / `sync-skills.ps1`（Windows）或 `sync-skills.mac.sh` / `sync-skills.linux.sh`（macOS/Linux）挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。
+`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification`、`skills/yang-change-notification` 或 `skills/yang-multi-host-collab`；需要全部技能时用 `sync-skills.cmd` / `sync-skills.ps1`（Windows）或 `sync-skills.mac.sh` / `sync-skills.linux.sh`（macOS/Linux）挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。`yang-multi-host-collab` 第一期仅支持 Windows 目标机与 Windows PowerShell 5.1/cmd 入口，需要本机已安装 Orca 并配对远端 Windows 主机（建议各机安装 Argus；不可用会回退并标注来源）。
 
 ### Gemini / Antigravity
 
@@ -156,7 +178,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh --help
 ```
 
 - `validate-skills --strict`（平台入口）：校验结构、frontmatter、本地 Markdown 链接、技能内 JSON 与插件清单一致性；`--strict` 把警告也视为失败。
-- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具与 `yang-change-notification` 三个脚本、`hooks/hooks.json` 及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）。
+- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具、`yang-change-notification` 三个脚本、`yang-multi-host-collab` 的脚本与 mock Orca、`hooks/hooks.json` 及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue；多机协同测试使用临时 `YANG_MULTI_HOST_HOME` 与假 Orca（`YANG_ORCA_CLI`）/离线主机夹具，不触发真实推送、远端终端或 Argus。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）；macOS/Linux 只验证多机脚本的平台占位返回。`yang-multi-host-collab` 脚本一期只支持 Windows，`.mac.sh`/`.linux.sh` 返回 `platform_unsupported`。
 - `gate_checks --self-test`（平台入口）：门禁参考函数的正反例自检（字面量扫描与剥离、`super::` 解析、SQL 迁移精确登记、违规身份棘轮等）。
 - `skill_feedback --help`（平台入口）：查看自反馈命令（`report` / `setup` / `flush` / `status` / `--dry-run`）；也可用 `status` 查看本地队列与授权状态，不会联网或写入目标项目。
 
@@ -164,7 +186,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh --help
 
 `skills/yang-system-architecture/evals/` 提供 5 条行为评测用例与 20 条触发边界查询夹具，但**尚未运行任何模型评测，也没有已测得的分数或结论**；手动执行协议见 `skills/yang-system-architecture/evals/README.md`。
 
-`skills/yang-business-clarification/evals/` 与 `skills/yang-change-notification/evals/` 提供离线行为评测与触发边界夹具，**同样尚未实测，不记录通过率或评分**。执行评测时禁止使用真实飞书、网络写入、真实账号、真实业务数据与生产链接；只把 `prompt` 交给执行者，并分别做加载与不加载该技能的 with/without 对照，按预期输出与断言核对行为。
+`skills/yang-business-clarification/evals/`、`skills/yang-change-notification/evals/` 与 `skills/yang-multi-host-collab/evals/` 提供离线行为评测与触发边界夹具，**同样尚未实测，不记录通过率或评分**。执行评测时禁止使用真实飞书、网络写入、真实账号、真实业务数据与生产链接；多机协同评测还禁止真实 Orca/Argus/远端终端、真实 push、部署或消息发送，只把 `prompt` 交给执行者，并分别做加载与不加载该技能的 with/without 对照，按预期输出与断言核对行为。
 
 ## 自反馈与自我进化
 
@@ -206,6 +228,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh report --dry-
 - `evals/` 夹具尚未实测，在真实运行并记录结果前不得填写通过率或评分；业务澄清评测必须禁用真实资源，只把 `prompt` 交给执行者并分别做加载/不加载技能的对照。
 - `yang-business-clarification` 的文档、模板与夹具只使用虚构脱敏样例，不写真实业务案例、账号或生产链接；实际连接飞书需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿，外部写入须获本轮明确授权且默认不代填、不代验收。
 - `yang-change-notification` 同样只用虚构脱敏样例，不写入真实表链接、账号、令牌或聊天原文；私有状态与临时 payload/卡片只放仓库外目录；测试与 CI 禁止发送真实消息。插件 hook 配置在仓库根 `hooks/hooks.json`，不在技能校验扫描范围内，改动时由 `tests/suites/change_notification.sh` 校验路径、matcher、超时与脚本行为；hook 只提醒、不发送，且仅 Claude Code 生效。
+- `yang-multi-host-collab` 的场景数据与状态（队列、校准、Handoff 记录、批量状态、配置）只放仓库外 `YANG_MULTI_HOST_HOME`（默认 `%LOCALAPPDATA%\yang-skill\multi-host\`）；文档、评测与测试不使用真实主机名/IP、账号、密钥或生产链接，测试用 `mock.example` 与 mock Orca/离线主机夹具；真实执行前遵循 Git 护栏（master 仅本地 commit/merge 自动，push master、部署/发布等必须在用户当前轮确认后执行，禁止 master force/reset/delete）。
 
 ## 许可
 

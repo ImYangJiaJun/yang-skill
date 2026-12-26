@@ -2,6 +2,25 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.6.0] - 2026-12-27
+
+### Added
+
+- 新增 `yang-multi-host-collab` 技能（第一期仅 Windows；macOS/Linux 入口为 `platform_unsupported` 占位）：基于本机 Orca 控制面与各 Windows 主机 Argus，提供多机资源感知任务分发、跨机 Handoff、批量编排与 Git 自动化护栏。原生脚本 `scripts/multi_host.ps1`（PowerShell 5.1）与薄包装 `multi_host.cmd`、平台占位 `.core.sh`/`.mac.sh`/`.linux.sh`，无 Python/Perl/Node 依赖；CLI 命令 `route`、`guard`、`status`、`preflight`、`dispatch`、`handoff`、`batch`、`sessions`、`calibration`，统一 JSON 输出与退出码 `0/2/3/4/5/6/10/12`。
+- 路由与环境预检：`route` 按“确认类（push master/部署/发布）→ 批量 → 需推理 → 已知纯命令 → 未知”分类并给出去向，不将任务判成“本机专属”；`preflight` 按目标工作树检查仓库/工具链（缺失阻塞 `toolchain_missing`，不擅自安装）、`config.toml`（已有保留；`--require-config` 时可从 `config.example.toml` 等模板在远端工作树自建并记录 `sourceTemplate` 与 `sha256`，不写仓库/不提交；模板含敏感模式则阻塞）及声明依赖（新增 `--require-file`；缺失敏感文件输出 `sensitive_file_missing` 列目标主机、路径、缺失文件、用途与 taskId，通知用户补全，不复制本地密钥）。
+- 能力一资源感知分发：`status` 查询配对主机项目与资源，Argus `get_overview` 优先（本机 `argus.exe --mcp` stdio、远端经 Orca 终端运行 payload；实测远端用临时文件重定向 `Start-Process` 的稳定方案，规避直接 stdin 管道 Parse error）、不可用自动回退 `orca diagnostics memory` 并标注 `source` 与 `warning`；`dispatch` 默认只出 plan，按仓外校准库（repo+command+toolchain）或规则估算，门槛为可用内存 ≥ 估算 + `reserve_mib`（默认 3072）、磁盘余量 ≥ target 估算 + `disk_reserve_mib`（默认 2048）、每主机重型槽位 `< max_heavy_per_host`（默认 1），`--execute` 时先解析/必要时自动推送非保护分支、远端 fetch + `orca worktree create`、预检、经 Orca 终端注入 PowerShell 作业并自动为 cargo 命令补 `-j`（默认 6、已有不覆盖）、约 700ms 采样进程工作集与主机空闲、超时 `taskkill /T /F`，成功写校准并清理远端 worktree/自动化分支，失败保留现场。读回采用 `MH_CHUNK` 短分块协议避免 Orca 终端折行长 JSON。
+- 能力二跨机 Handoff：`handoff` 默认只读 plan；执行时创建非保护 `handoff/*` 分支，扫描未提交改动并在过滤 `.env`/私钥/凭据文件/`>5MiB`/敏感内容后（命中则退出 3 列路径，不创建/不推送）生成 WIP commit（临时 `GIT_INDEX_FILE` + `commit-tree`，不碰原 index/工作树）并自动 push；远端 fetch 后创建 worktree（实际分支可能带前缀，以返回 `remoteBranch` 为准）、预检、`orca agent launch --surface terminal` 启动独立 Claude（非本机 Run 托管 worker，适合关机离场），`HANDOFF_READY` 就绪后以 `--body-file` 发送交接简报，简报强制内嵌回执协议（远端先 `orca orchestration check --terminal <handle>` 取消息 id，再 `orca orchestration reply --id <id> --body "ACK handoff <slug>: ..."`）；等待回执成功记 `acked`（退出 0），超时记 `needs_attention`（退出 6）并返回 `ackViaTerminalOnly`/`terminalTail`/`stateFile`；批量交接 `--batch-file` 逐项独立执行；`sessions` 只读枚举/读取本机活跃 Orca 会话。
+- 能力三批量编排：`batch` 默认只读 plan，校验未知依赖/自依赖/环、文件重叠自动串行化（`conflictPairs`/`autoDeps`）并 Kahn 拓扑排序；`--execute` 才调用 `orca orchestration run-create`、`task-create --spec-file --deps --run`、`worker-start --on <目标环境>`（默认最多 4 个并发、`new-top-level` + 仓库选择器），`task-list` 轮询状态并以退出码区分失败/超时/阻塞，支持 `--resume --run-id`；文档明确 Orca Run 与协调器仍在本机、关机离场不能用批量编排而应走 handoff。
+- Git 自动化护栏：`guard` 只读决策——master（及配置受保护分支）仅本地 commit/merge 自动；push master 与任何部署/发布停下展示 diff/提交、当前轮明确确认后 `--confirm` 执行一次；受保护分支 force/reset/delete 永远拒绝（退出 12）；非保护分支自动 create/commit/push/pull/worktree，删除仅允许 `--auto-created` 或 `--merged` 的分支，普通未合并分支保留并停下（退出 10）；说明 Orca 远端分支前缀与 `worktree rm --delete-branch` 未合并时保留、需显式 `git branch -D` + `git push origin --delete`；文档述明脚本护栏 + 本地 pre-push hook + Gitea 服务端保护三层兜底。
+- 参考资料 `references/routing-and-preflight.md`、`dispatch.md`、`handoff.md`、`batch.md`、`git-guard.md`、`platform-notes.md`（记录 2026-12-27 实测：完整 `dispatch --execute --require-config` 在远端 Windows 主机运行测试成功，58.7 秒、进程峰值约 5,865.8 MiB、主机最小空闲约 6,988.5 MiB、7 个测试通过；此前 `cargo check --tests -j 6` 与 `cargo test --no-run -j 6` 编译基线；Argus 远端文件重定向方案等）。
+- 离线评测夹具 `skills/yang-multi-host-collab/evals/`（8 条行为评测 + 20 条触发边界查询，尚未实测）、设计文档页 `docs/multi-host-collab-design.html`（离线可开，包含流程、边界、实测基线与排期）。
+- 测试：新增 `tests/suites/multi_host.sh`（mock Orca、`YANG_MULTI_HOST_HOME` 临时状态、离线主机夹具）并在 `tests/lib/runner_lib.sh` 注册 `multi_host`、`tests/run.core.sh` 默认套件加入 `multi_host`；Windows `.ps1`/`.cmd` 变体跑 9 条完整用例，`core`/`mac`/`linux` 只验证平台占位（21 项通过，0 失败）。CI `.github/workflows/validate.yml` 的 Windows PowerShell 5.1 语法解析列表加入 `skills/yang-multi-host-collab/scripts/multi_host.ps1`。
+
+### Changed
+
+- `README.md`：症状索引、技能列表、安装/验证与维护说明补充 `yang-multi-host-collab` 及多机场景边界；`CHANGELOG.md` 新增本版本条目。
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：插件版本提升至 `1.6.0`，描述与关键词补充多机协同技能。
+
 ## [1.5.1] - 2026-12-26
 
 ### Fixed

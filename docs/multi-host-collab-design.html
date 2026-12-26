@@ -1,0 +1,2043 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>多机协同 · 处理流程设计稿</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2310282D'/%3E%3Cpath d='M7 16h18M16 7v18' stroke='%23DFF0EC' stroke-width='2'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --paper:#EEF2EC;
+    --paper-deep:#E3EAE2;
+    --surface:#FAFCF8;
+    --surface-2:#F3F6F1;
+    --ink:#10282D;
+    --ink-2:#3C565B;
+    --muted:#627779;
+    --rule:#B8C7C1;
+    --rule-soft:#D5DED8;
+    --blue:#1E5D85;
+    --blue-soft:#E2EDF4;
+    --teal:#0D746C;
+    --teal-soft:#DFF0EC;
+    --amber:#AE5E13;
+    --amber-soft:#F7E9D8;
+    --red:#9E3547;
+    --red-soft:#F7E1E5;
+    --neutral-bg:#E9EFEB;
+    --display:"Bahnschrift","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+    --body:"Segoe UI","Microsoft YaHei UI","Microsoft YaHei","PingFang SC",sans-serif;
+    --mono:"Cascadia Mono","Consolas","SFMono-Regular",monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth;background:var(--paper)}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);font-size:15px;line-height:1.72;-webkit-font-smoothing:antialiased}
+  body.zoom-open{overflow:hidden}
+  ::selection{background:#C8DDE9;color:var(--ink)}
+  a{color:var(--blue);text-decoration-thickness:1px;text-underline-offset:3px}
+  a:hover{color:var(--ink)}
+  :focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+  code{font-family:var(--mono);font-size:.86em;background:var(--neutral-bg);padding:1px 5px;border-radius:2px;color:var(--ink);overflow-wrap:anywhere}
+  strong{font-weight:650}
+  .skip-link{position:absolute;left:16px;top:-60px;background:var(--ink);color:#fff;padding:8px 14px;z-index:2000;text-decoration:none}
+  .skip-link:focus{top:12px}
+
+  /* ---------- page shell ---------- */
+  .page{max-width:1680px;margin:0 auto;padding:0 36px;display:grid;grid-template-columns:236px minmax(0,1fr);gap:52px}
+  .rail{position:sticky;top:0;align-self:start;height:100vh;padding:34px 20px 26px 0;border-right:1px solid var(--rule);display:flex;flex-direction:column;overflow-y:auto}
+  .rail-brand{display:flex;align-items:center;gap:11px;font-family:var(--display);font-weight:650;font-size:17px;letter-spacing:.01em;margin-bottom:32px;color:var(--ink);text-decoration:none}
+  .rail-mark{width:22px;height:22px;border:1.5px solid var(--ink);position:relative;flex:none}
+  .rail-mark::before,.rail-mark::after{content:"";position:absolute;background:var(--blue)}
+  .rail-mark::before{width:10px;height:1.5px;left:5px;top:9px}
+  .rail-mark::after{width:1.5px;height:10px;left:9px;top:5px}
+  .nav-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+  .nav-link{display:flex;align-items:baseline;gap:9px;padding:7px 0 7px 11px;margin-left:-1px;border-left:2px solid transparent;color:var(--ink-2);text-decoration:none;font-size:13.5px;line-height:1.45}
+  .nav-link .num{font-family:var(--mono);font-size:10.5px;color:var(--muted);width:18px;flex:none}
+  .nav-link:hover{color:var(--ink);border-left-color:var(--rule)}
+  .nav-link.is-active{color:var(--ink);border-left-color:var(--blue);font-weight:650;background:linear-gradient(90deg,rgba(30,93,133,.08),rgba(30,93,133,0))}
+  .rail-legend{margin-top:auto;padding-top:18px;border-top:1px solid var(--rule-soft);font-size:11.5px;color:var(--muted);line-height:1.5}
+  .rail-legend-title{font-family:var(--mono);font-size:10.5px;margin-bottom:8px;color:var(--ink-2)}
+  .legend-item{display:flex;align-items:center;gap:8px;margin:5px 0}
+  .legend-swatch{width:11px;height:11px;border:1px solid var(--ink);flex:none}
+  .legend-swatch.local{background:var(--blue-soft);border-color:var(--blue)}
+  .legend-swatch.remote{background:var(--teal-soft);border-color:var(--teal)}
+  .legend-swatch.gate{background:var(--amber-soft);border-color:var(--amber)}
+  .legend-swatch.risk{background:var(--red-soft);border-color:var(--red)}
+  .rail-foot{margin-top:16px;font-family:var(--mono);font-size:10.5px;color:var(--muted);line-height:1.7}
+
+  main{min-width:0;padding-bottom:120px}
+
+  /* ---------- hero ---------- */
+  .hero{padding:48px 0 34px;border-bottom:1px solid var(--rule)}
+  .hero-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(380px,.95fr);gap:48px;align-items:center}
+  .hero-kicker{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;margin:0 0 24px;font-family:var(--mono);font-size:12px;color:var(--ink-2)}
+  .hero-kicker .pin{display:inline-block;width:8px;height:8px;background:var(--teal);border-radius:50%}
+  .hero-kicker .sep{width:26px;height:1px;background:var(--rule)}
+  h1{margin:0;font-family:var(--display);font-weight:700;font-size:clamp(3.6rem,7.4vw,6.9rem);line-height:.93;letter-spacing:-.025em;color:var(--ink)}
+  h1 .h1-sub{display:block;margin-top:16px;font-family:var(--body);font-weight:500;font-size:clamp(1rem,1.55vw,1.32rem);line-height:1.45;letter-spacing:.02em;color:var(--ink-2)}
+  .hero-lede{max-width:41em;margin:24px 0 0;color:var(--ink-2);font-size:16px;line-height:1.82}
+  .hero-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:28px 0 0;padding:0;border-top:1px solid var(--rule-soft)}
+  .hero-meta div{padding:12px 18px 10px 0;border-right:1px solid var(--rule-soft)}
+  .hero-meta div:nth-child(even){border-right:0;padding-left:18px}
+  .hero-meta div:nth-child(n+3){border-top:1px solid var(--rule-soft);padding-top:12px}
+  .hero-meta dt{font-size:11.5px;color:var(--muted);margin:0 0 2px}
+  .hero-meta dd{margin:0;font-family:var(--display);font-weight:600;font-size:15px;letter-spacing:.01em;color:var(--ink)}
+  .hero-board{margin:0;border:1px solid var(--rule);background:var(--surface);padding:11px;box-shadow:0 1px 0 rgba(17,42,47,.08)}
+  .hero-board svg{display:block;width:100%;height:auto}
+  .hero-board figcaption{margin-top:8px;padding-top:9px;border-top:1px solid var(--rule-soft);font-size:11.5px;color:var(--muted);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .hero-board figcaption span{font-family:var(--mono);font-size:10.5px}
+
+  .principles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:38px;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+  .principle{padding:17px 22px 18px 0;margin-right:22px;border-right:1px solid var(--rule-soft);min-width:0}
+  .principle:last-child{border-right:0;margin-right:0;padding-right:0}
+  .principle .p-label{display:block;font-family:var(--mono);font-size:10.5px;color:var(--muted);margin-bottom:5px}
+  .principle b{display:block;font-size:14.5px;line-height:1.5;font-weight:650;color:var(--ink);margin-bottom:4px}
+  .principle p{margin:0;font-size:12.8px;line-height:1.65;color:var(--ink-2)}
+
+  /* ---------- chapters ---------- */
+  .chapter{padding-top:60px;scroll-margin-top:24px}
+  .chapter-head{display:grid;grid-template-columns:74px minmax(0,1fr);gap:16px;align-items:start;margin-bottom:24px}
+  .chapter-no{font-family:var(--display);font-size:45px;font-weight:600;line-height:.9;letter-spacing:-.03em;color:#B2C0B9}
+  .chapter-head h2{margin:0;font-family:var(--display);font-weight:650;font-size:clamp(1.7rem,2.8vw,2.32rem);line-height:1.14;letter-spacing:-.012em}
+  .chapter-head p{margin:8px 0 0;color:var(--ink-2);max-width:68em;font-size:14.5px;line-height:1.78}
+  .chapter h3{font-family:var(--display);font-size:19px;line-height:1.25;letter-spacing:0;margin:34px 0 12px;font-weight:650}
+  .chapter h3:first-child{margin-top:0}
+  .chapter p{margin:10px 0}
+  .lead{font-size:15px;color:var(--ink-2)}
+  .body-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);gap:30px;align-items:start}
+  .body-grid > *{min-width:0}
+  .info-list{margin:12px 0;padding:0;list-style:none}
+  .info-list li{position:relative;padding:7px 0 7px 17px;border-bottom:1px solid var(--rule-soft);font-size:13.8px;line-height:1.72}
+  .info-list li:last-child{border-bottom:0}
+  .info-list li::before{content:"";position:absolute;left:0;top:16px;width:6px;height:6px;background:var(--blue)}
+  .info-list li b{color:var(--ink)}
+  .note{font-size:12.5px;color:var(--muted);line-height:1.7}
+  .note-block{padding:13px 16px;border:1px solid var(--rule-soft);background:rgba(250,252,248,.68);font-size:13px;color:var(--ink-2);margin:16px 0}
+  .note-block b{color:var(--ink)}
+
+  /* ---------- callouts ---------- */
+  .callout{margin:18px 0;padding:13px 17px 14px;border-left:3px solid var(--ink);background:var(--surface);font-size:13.6px;line-height:1.7}
+  .callout h4{margin:0 0 4px;font-size:13.5px;font-weight:700;letter-spacing:.01em}
+  .callout p{margin:0;color:var(--ink-2);font-size:13.4px}
+  .callout p + p{margin-top:5px}
+  .callout code{background:rgba(17,42,47,.07)}
+  .callout--gate{border-left-color:var(--amber);background:#FBF2E7}
+  .callout--gate h4{color:#87470B}
+  .callout--risk{border-left-color:var(--red);background:#FAEBEE}
+  .callout--risk h4{color:#7F2637}
+  .callout--proof{border-left-color:var(--teal);background:#EBF5F1}
+  .callout--proof h4{color:#075E58}
+
+  /* ---------- tables ---------- */
+  .table-wrap{overflow-x:auto;margin:14px 0 20px;border-top:1px solid var(--ink)}
+  table{border-collapse:collapse;width:100%;min-width:620px;font-size:13.3px;line-height:1.65}
+  th{font-weight:650;text-align:left;color:var(--ink-2);padding:9px 16px 9px 0;border-bottom:1px solid var(--rule);white-space:nowrap;font-size:12.5px}
+  td{padding:9px 16px 9px 0;border-bottom:1px solid var(--rule-soft);vertical-align:top;color:var(--ink-2)}
+  td:first-child{color:var(--ink);font-weight:600}
+  tr:last-child td{border-bottom:0}
+  td code{white-space:nowrap}
+  .num-cell{font-variant-numeric:tabular-nums;white-space:nowrap}
+  .tbl-caption{font-size:11.5px;color:var(--muted);margin:-12px 0 20px}
+
+  /* ---------- diagrams ---------- */
+  .diagram-panel{position:relative;border:1px solid var(--rule);background:var(--surface);margin:18px 0 24px}
+  .diagram-panel.is-zoomed{position:fixed;inset:18px;z-index:1000;margin:0;display:flex;flex-direction:column;box-shadow:0 0 0 100vmax rgba(7,22,25,.64),0 24px 70px rgba(0,0,0,.3);overflow:hidden}
+  .diagram-panel.is-zoomed .diagram-scroll{flex:1;min-height:0}
+  .diagram-panel.is-zoomed .diagram-scroll svg{min-width:1160px}
+  .panel-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 15px;border-bottom:1px solid var(--rule-soft);background:rgba(255,255,255,.42);flex-wrap:wrap}
+  .panel-title{display:flex;align-items:baseline;gap:12px;min-width:0}
+  .panel-title h3{margin:0;font-family:var(--body);font-size:13.8px;font-weight:700;letter-spacing:.01em}
+  .panel-title span{font-family:var(--mono);font-size:10.8px;color:var(--muted);white-space:nowrap}
+  .panel-tools{display:flex;align-items:center;gap:10px}
+  .scroll-hint{display:none;font-size:11px;color:var(--muted)}
+  .zoom-btn{appearance:none;background:transparent;border:1px solid var(--rule);border-radius:2px;padding:4px 10px;font:12px var(--body);color:var(--ink-2);cursor:pointer;white-space:nowrap}
+  .zoom-btn:hover{border-color:var(--ink);color:var(--ink)}
+  .diagram-scroll{overflow-x:auto;padding:12px 12px 8px;background-color:var(--surface);background-image:radial-gradient(circle,rgba(16,40,45,.10) .7px,transparent .8px);background-size:16px 16px}
+  .diagram-scroll svg{display:block;width:100%;height:auto;min-width:980px}
+  .diagram-note{margin:0;padding:9px 15px 11px;border-top:1px solid var(--rule-soft);font-size:12px;color:var(--muted);line-height:1.65}
+  .diagram-note b{color:var(--ink-2)}
+  .diagram-footnotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:10px 0 4px}
+  .mini-note{border-top:1px solid var(--rule);padding-top:9px;font-size:12.6px;color:var(--ink-2);line-height:1.7}
+  .mini-note b{display:block;color:var(--ink);font-size:12.8px;margin-bottom:1px}
+
+  /* SVG primitives */
+  .lane{fill:#F3F6F2;stroke:#D5DED8;stroke-width:1}
+  .lane--local{fill:#F1F7FB;stroke:#CBDDE9}
+  .lane--remote{fill:#F1F8F6;stroke:#C9E1DB}
+  .lane--gate{fill:#FBF4EB;stroke:#E9D5BC}
+  .lane--dark{fill:#EDF1EE;stroke:#D2DCD6}
+  .lane-title{font-family:var(--display);font-size:12.5px;font-weight:650;fill:#10282D;letter-spacing:.01em}
+  .lane-sub{font-family:var(--mono);font-size:10.5px;fill:#627779}
+  .svg-caption{font-family:var(--mono);font-size:10.5px;fill:#627779}
+  .edge{fill:none;stroke:#3C565B;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+  .edge--dash{stroke-dasharray:5 5}
+  .edge--alert{stroke:#9E3547}
+  .edge--gate{stroke:#AE5E13}
+  .edge--blue{stroke:#1E5D85}
+  .edge--teal{stroke:#0D746C}
+  .edge-label{font-family:var(--body);font-size:11px;fill:#3C565B}
+  .edge-label--gate{fill:#87470B}
+  .edge-label--alert{fill:#7F2637}
+  .edge-label-bg{fill:#FAFCF8;stroke:none}
+  .svg-divider{stroke:#B8C7C1;stroke-width:1;stroke-dasharray:2 5}
+  .svg-section{font-family:var(--display);font-size:12px;font-weight:650;fill:#3C565B;letter-spacing:.02em}
+
+  /* foreignObject node cards — shared visual language */
+  .fnode{width:100%;height:100%;box-sizing:border-box;display:flex;align-items:flex-start;gap:8px;padding:9px 10px;background:#FBFCFA;border:1px solid #2B454B;border-left:4px solid #2B454B;border-radius:2px;color:var(--ink);font-family:var(--body);line-height:1.42;overflow:hidden}
+  .fnode--local{border-color:#7DA2BC;border-left-color:var(--blue);background:#F7FBFD}
+  .fnode--remote{border-color:#7FB4AC;border-left-color:var(--teal);background:#F5FBF9}
+  .fnode--gate{border-color:#D1A26B;border-left-color:var(--amber);background:var(--amber-soft)}
+  .fnode--risk{border:1px dashed #C27783;border-left:4px solid var(--red);background:var(--red-soft)}
+  .fnode--artifact{border-color:#91A49C;border-left-color:#526B65;background:repeating-linear-gradient(135deg,#F7F9F5,#F7F9F5 6px,#EEF3EE 6px,#EEF3EE 7px)}
+  .fnode--dark{border-color:var(--ink);border-left-color:#9BB9B2;background:var(--ink);color:#EDF3EF}
+  .fnode--plain{border-color:#A9BAB2;border-left-color:#7A8F86;background:#FAFCF8}
+  .fstep{flex:none;width:23px;height:23px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--blue);color:#fff;font-family:var(--display);font-size:12.5px;font-weight:700;line-height:1;margin-top:1px}
+  .fnode--remote .fstep{background:var(--teal)}
+  .fnode--gate .fstep{background:var(--amber)}
+  .fnode--risk .fstep{background:var(--red)}
+  .fnode--artifact .fstep,.fnode--plain .fstep{background:#46605A}
+  .fnode--dark .fstep{background:#E4EFEB;color:var(--ink)}
+  .fnode.no-step{padding-left:12px}
+  .fbody{min-width:0;flex:1}
+  .ftitle{font-size:13.2px;font-weight:700;line-height:1.38;margin:0 0 2px;overflow-wrap:anywhere}
+  .fdesc{font-size:11.9px;line-height:1.46;color:var(--ink-2);margin:0;overflow-wrap:anywhere}
+  .fnode--dark .fdesc{color:#C5D7D1}
+  .fnode code{font-family:var(--mono);font-size:.92em;padding:0 3px;background:rgba(16,40,45,.08);border-radius:2px;color:inherit;overflow-wrap:anywhere}
+  .fnode--dark code{background:rgba(255,255,255,.14)}
+  .fbadge{display:inline-block;font-family:var(--mono);font-size:10.3px;color:var(--ink-2);margin-top:2px;line-height:1.35}
+  .fnode--gate .fbadge{color:#87470B}
+  .fnode--risk .fbadge{color:#7F2637}
+  .fnode--dark .fbadge{color:#AFC7C0}
+  .fplain{font-family:var(--body);font-size:11px;fill:var(--ink-2)}
+
+  /* state rail */
+  .state-rail{display:flex;flex-wrap:wrap;align-items:center;gap:5px 0;margin:18px 0 8px;padding:14px 12px;border:1px solid var(--rule);background:var(--surface)}
+  .state-item{display:inline-flex;align-items:center;gap:5px;border:1px solid #A9BAB2;background:#FBFCFA;padding:5px 7px;font-size:12px;line-height:1.25;color:var(--ink);white-space:nowrap}
+  .state-item small{display:block;color:var(--muted);font-size:10px;line-height:1.3}
+  .state-item.gate{border-color:var(--amber);background:var(--amber-soft);color:#7F4209}
+  .state-item.gate small{color:#8A5B2A}
+  .state-item.good{border-color:var(--teal);background:var(--teal-soft);color:#075E58}
+  .state-item.bad{border-color:var(--red);background:var(--red-soft);color:#7F2637}
+  .state-arrow{font-family:var(--mono);font-size:12px;color:var(--muted);padding:0 4px}
+  .state-fail{display:inline-flex;align-items:center;gap:0}
+  .state-label{font-family:var(--mono);font-size:10px;color:var(--muted);margin-right:6px}
+
+  /* timeline */
+  .gantt{margin:18px 0 20px;border:1px solid var(--rule);background:var(--surface);padding:18px 18px 14px}
+  .gantt-head{display:grid;grid-template-columns:170px minmax(0,1fr);gap:14px;align-items:center;margin-bottom:10px}
+  .gantt-head .axis{display:grid;grid-template-columns:repeat(18,1fr);font-family:var(--mono);font-size:10px;color:var(--muted)}
+  .gantt-head .axis span{grid-column:span 2;border-left:1px solid var(--rule-soft);padding-left:4px}
+  .gantt-head .axis span:last-child{grid-column:span 2}
+  .gantt-row{display:grid;grid-template-columns:170px minmax(0,1fr);gap:14px;align-items:center;padding:5px 0;border-top:1px solid var(--rule-soft)}
+  .gantt-name{font-size:12.5px;line-height:1.4;color:var(--ink)}
+  .gantt-name b{display:block;font-size:12.8px}
+  .gantt-name span{color:var(--muted);font-size:11px;font-family:var(--mono)}
+  .gantt-track{display:grid;grid-template-columns:repeat(18,1fr);height:28px;background:repeating-linear-gradient(90deg,transparent 0 calc(100% - 1px),var(--rule-soft) calc(100% - 1px) 100%);background-size:calc(100% / 18) 100%}
+  .gantt-bar{height:22px;margin:3px 3px 3px 0;padding:0 8px;display:flex;align-items:center;font-family:var(--mono);font-size:10.5px;color:#fff;white-space:nowrap;overflow:hidden}
+  .gantt-bar.local{background:var(--blue)}
+  .gantt-bar.remote{background:var(--teal)}
+  .gantt-bar.foundation{background:#46605A}
+  .gantt-bar.release{background:var(--amber)}
+  .gantt-legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;padding-top:10px;border-top:1px solid var(--rule-soft);font-size:11.5px;color:var(--muted)}
+  .gantt-legend span{display:inline-flex;align-items:center;gap:6px}
+  .gantt-legend i{width:10px;height:10px;display:inline-block}
+
+  /* ---------- code ---------- */
+  pre{margin:12px 0;padding:12px 14px;background:var(--ink);color:#E9F0EC;font:11.8px/1.72 var(--mono);border-left:3px solid var(--teal);overflow-x:auto;max-width:100%;white-space:pre}
+  p code,li code,td code{font-family:var(--mono);font-size:.92em;padding:1px 4px;background:rgba(16,40,45,.07);border-radius:2px;overflow-wrap:anywhere}
+
+  /* file tree / final */
+  .code-panel{margin:14px 0 20px;background:var(--ink);color:#E9F0EC;padding:16px 18px;overflow-x:auto;font:12.2px/1.75 var(--mono);border-left:3px solid var(--teal)}
+  .code-panel .c{color:#96B3AC}
+  .final-board{margin-top:44px;border-top:2px solid var(--ink);border-bottom:1px solid var(--rule);padding:24px 0 4px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
+  .final-board h2{margin:0 0 8px;font-family:var(--display);font-size:28px;line-height:1.15;letter-spacing:-.015em}
+  .final-board p{margin:0;color:var(--ink-2);font-size:14px}
+  .final-board ul{margin:8px 0 0;padding-left:18px;color:var(--ink-2);font-size:13.8px;line-height:1.8}
+  .final-board li::marker{color:var(--amber)}
+  .footer-note{margin-top:48px;padding-top:14px;border-top:1px solid var(--rule);display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+
+  /* ---------- responsive ---------- */
+  @media (max-width:1120px){
+    .page{grid-template-columns:1fr;gap:0;padding:0 26px}
+    .rail{position:static;height:auto;padding:16px 0;border-right:0;border-bottom:1px solid var(--rule);flex-direction:row;align-items:center;gap:20px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+    .rail::-webkit-scrollbar{display:none}
+    .rail-brand{margin:0;white-space:nowrap}
+    .nav-list{flex-direction:row;gap:2px}
+    .nav-link{border-left:0;border-bottom:2px solid transparent;margin-left:0;padding:6px 10px;white-space:nowrap}
+    .nav-link .num{display:none}
+    .nav-link.is-active{border-left-color:transparent;border-bottom-color:var(--blue);background:none}
+    .rail-legend,.rail-foot{display:none}
+    .hero-grid{grid-template-columns:1fr;gap:30px}
+    .hero-board{max-width:620px}
+    .body-grid{grid-template-columns:1fr}
+    .final-board{grid-template-columns:1fr}
+  }
+  @media (max-width:760px){
+    .page{padding:0 16px}
+    .hero{padding-top:32px}
+    .hero-lede{font-size:15px}
+    .hero-meta div{padding-right:14px;width:auto;margin-right:0;border-right:0;margin-bottom:0}
+    .principles{grid-template-columns:1fr}
+    .principle{border-right:0;margin-right:0;padding-right:0;border-bottom:1px solid var(--rule-soft);padding-bottom:14px}
+    .principle:last-child{border-bottom:0}
+    .chapter{padding-top:46px}
+    .chapter-head{grid-template-columns:42px minmax(0,1fr);gap:10px}
+    .chapter-no{font-size:29px}
+    .chapter h3{margin-top:28px}
+    .diagram-footnotes{grid-template-columns:1fr}
+    .scroll-hint{display:inline;color:var(--amber)}
+    .diagram-scroll svg{min-width:900px}
+    .state-rail{padding:12px}
+    .gantt{overflow-x:auto}
+    .gantt-head,.gantt-row{min-width:660px}
+    .diagram-panel.is-zoomed{inset:8px}
+    .final-board h2{font-size:24px}
+    .hero-meta dd{font-size:13.5px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
+  }
+  @media print{
+    body{background:#fff}
+    .page{display:block;padding:0}
+    .rail,.zoom-btn,.scroll-hint{display:none !important}
+    .chapter{break-inside:avoid}
+    .diagram-panel{break-inside:avoid}
+    .diagram-scroll{overflow:visible;background:#fff}
+    .diagram-scroll svg{min-width:0;width:100%}
+    .hero{padding-top:20px}
+  }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<div class="page">
+  <aside class="rail" aria-label="文档导航">
+    <a class="rail-brand" href="#top" aria-label="回到顶部"><span class="rail-mark" aria-hidden="true"></span>多机协同 · 设计稿</a>
+    <nav aria-label="章节导航">
+      <ol class="nav-list">
+        <li><a class="nav-link" href="#overview"><span class="num">01</span>系统总览</a></li>
+        <li><a class="nav-link" href="#routing"><span class="num">02</span>任务分类与路由</a></li>
+        <li><a class="nav-link" href="#preflight"><span class="num">03</span>环境预检与依赖</a></li>
+        <li><a class="nav-link" href="#dispatch"><span class="num">04</span>能力一 · 任务分发</a></li>
+        <li><a class="nav-link" href="#handoff"><span class="num">05</span>能力二 · 跨机 Handoff</a></li>
+        <li><a class="nav-link" href="#batch"><span class="num">06</span>能力三 · 批量编排</a></li>
+        <li><a class="nav-link" href="#git-gate"><span class="num">07</span>Git 护栏</a></li>
+        <li><a class="nav-link" href="#state"><span class="num">08</span>状态与数据边界</a></li>
+        <li><a class="nav-link" href="#baseline"><span class="num">09</span>Argus 与实测基线</a></li>
+        <li><a class="nav-link" href="#delivery"><span class="num">10</span>交付、排期与验收</a></li>
+      </ol>
+    </nav>
+    <div class="rail-legend">
+      <div class="rail-legend-title">图中颜色约定</div>
+      <div class="legend-item"><span class="legend-swatch local"></span>本机 / 控制面动作</div>
+      <div class="legend-item"><span class="legend-swatch remote"></span>远端主机动作</div>
+      <div class="legend-item"><span class="legend-swatch gate"></span>需要你确认或补全</div>
+      <div class="legend-item"><span class="legend-swatch risk"></span>风险 / 失败分支</div>
+    </div>
+    <div class="rail-foot">设计稿 v0.1<br>2026-12-27 · 待确认<br>第一期仅 Windows</div>
+  </aside>
+
+  <main id="main">
+    <header class="hero" id="top">
+      <div class="hero-grid">
+        <div class="hero-copy">
+          <p class="hero-kicker"><span class="pin" aria-hidden="true"></span>yang-skill · 设计稿<span class="sep" aria-hidden="true"></span>多主机任务协同</p>
+          <h1>多机协同<span class="h1-sub">任务分类、资源分发、跨机交接与批量编排的处理流程</span></h1>
+          <p class="hero-lede">把多台 Windows 开发机当作一个资源池：任务先分类、过环境预检，再依据 Argus 读数决定在哪台机器执行；需要推理的任务通过 Orca 交给远端独立 Claude；批量任务用 Run / Task / Worker 编排。所有路径共用一套 Git 护栏与确认闸门——最终的推送与部署决定始终留给你。</p>
+          <dl class="hero-meta">
+            <div><dt>本期范围</dt><dd>Windows only</dd></div>
+            <div><dt>形态</dt><dd>Skill + PowerShell / cmd</dd></div>
+            <div><dt>底座</dt><dd>Orca CLI · Argus</dd></div>
+            <div><dt>排期</dt><dd>约 9 个有效工作日</dd></div>
+          </dl>
+        </div>
+        <figure class="hero-board">
+          <svg viewBox="0 0 480 360" role="img" aria-label="多机协同系统示意图：本机 Claude 与 Skill 经 PowerShell / cmd 脚本和 Orca 配对 CLI 控制远端 Windows 主机；远端有 worktree、PowerShell 终端、独立 Claude 与 argus.exe --mcp；分支经 Gitea 交换。">
+            <defs>
+              <pattern id="hero-grid" width="16" height="16" patternUnits="userSpaceOnUse">
+                <path d="M 16 0 L 0 0 0 16" fill="none" stroke="#DCE5E0" stroke-width="0.6"/>
+              </pattern>
+              <marker id="hero-arrow" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+              <marker id="hero-arrow-teal" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#0D746C"/>
+              </marker>
+            </defs>
+            <rect x="1" y="1" width="478" height="358" fill="url(#hero-grid)" stroke="#B8C7C1"/>
+            <text x="16" y="20" class="svg-caption">控制面 / 执行面</text>
+            <text x="464" y="20" text-anchor="end" class="svg-caption">第一期 · Windows</text>
+
+            <!-- local -->
+            <rect x="16" y="32" width="142" height="198" fill="#F3F8FB" stroke="#7DA2BC" stroke-width="1.2"/>
+            <text x="28" y="53" style="font-family:var(--body);font-size:14px;font-weight:700;fill:#10282D">本机 · Claude</text>
+            <rect x="28" y="62" width="118" height="48" fill="#FBFCFA" stroke="#1E5D85" stroke-width="1.1"/>
+            <text x="37" y="81" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">Claude + Skill</text>
+            <text x="37" y="97" style="font-family:var(--body);font-size:10.4px;fill:#3C565B">分类 · 闸门 · 回执</text>
+            <rect x="28" y="118" width="118" height="48" fill="#FBFCFA" stroke="#1E5D85" stroke-width="1.1"/>
+            <text x="37" y="137" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">PowerShell / cmd</text>
+            <text x="37" y="153" style="font-family:var(--mono);font-size:9.8px;fill:#3C565B">status · handoff</text>
+            <rect x="28" y="174" width="118" height="46" fill="#FBFCFA" stroke="#0D746C" stroke-width="1.1" stroke-dasharray="3 3"/>
+            <text x="37" y="193" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">本机 Argus</text>
+            <text x="37" y="209" style="font-family:var(--mono);font-size:9.8px;fill:#3C565B">get_overview</text>
+
+            <!-- orca bridge -->
+            <rect x="180" y="110" width="92" height="88" fill="#10282D" stroke="#10282D"/>
+            <text x="226" y="149" text-anchor="middle" style="font-family:var(--display);font-size:24px;font-weight:700;fill:#F3F8F5">Orca</text>
+            <text x="226" y="166" text-anchor="middle" style="font-family:var(--mono);font-size:9.8px;fill:#B7CDC6">paired CLI</text>
+            <text x="226" y="182" text-anchor="middle" style="font-family:var(--body);font-size:10.3px;fill:#DCE9E4">命令 · 消息</text>
+            <path d="M 160 154 H 178" class="edge" marker-end="url(#hero-arrow)"/>
+            <text x="169" y="146" text-anchor="middle" class="edge-label" style="font-size:10px">CLI</text>
+            <path d="M 274 154 H 300" class="edge" stroke="#0D746C" marker-end="url(#hero-arrow-teal)"/>
+            <text x="287" y="146" text-anchor="middle" class="edge-label" style="font-size:10px;fill:#0D746C">跨机</text>
+
+            <!-- remote -->
+            <rect x="302" y="32" width="162" height="290" fill="#F1F8F6" stroke="#7FB4AC" stroke-width="1.2"/>
+            <text x="314" y="53" style="font-family:var(--body);font-size:14px;font-weight:700;fill:#10282D">远端 Windows 主机</text>
+            <text x="314" y="68" style="font-family:var(--mono);font-size:9.8px;fill:#4C6B68">Orca runtime</text>
+            <rect x="314" y="78" width="138" height="44" fill="#FBFCFA" stroke="#0D746C" stroke-width="1.1"/>
+            <text x="323" y="97" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">worktree</text>
+            <text x="323" y="112" style="font-family:var(--mono);font-size:9.8px;fill:#3C565B">origin/&lt;branch&gt;</text>
+            <rect x="314" y="130" width="138" height="44" fill="#FBFCFA" stroke="#0D746C" stroke-width="1.1"/>
+            <text x="323" y="149" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">PowerShell 终端</text>
+            <text x="323" y="164" style="font-family:var(--mono);font-size:9.8px;fill:#3C565B">terminal create</text>
+            <rect x="314" y="182" width="138" height="44" fill="#FBFCFA" stroke="#0D746C" stroke-width="1.1"/>
+            <text x="323" y="201" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">独立 Claude</text>
+            <text x="323" y="216" style="font-family:var(--mono);font-size:9.8px;fill:#3C565B">agent launch</text>
+            <rect x="314" y="234" width="138" height="44" fill="#FBFCFA" stroke="#0D746C" stroke-width="1.1" stroke-dasharray="3 3"/>
+            <text x="323" y="253" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">argus.exe --mcp</text>
+            <text x="323" y="268" style="font-family:var(--mono);font-size:9.8px;fill:#3C565B">stdio · 零 Token</text>
+
+            <!-- gitea -->
+            <path d="M 90 230 V 306 H 176" class="edge edge--dash" marker-end="url(#hero-arrow)"/>
+            <path d="M 380 322 V 306 H 292" class="edge edge--dash" marker-end="url(#hero-arrow)"/>
+            <rect x="178" y="286" width="112" height="46" fill="#F7F9F6" stroke="#526B65" stroke-width="1.1"/>
+            <text x="234" y="305" text-anchor="middle" style="font-family:var(--body);font-size:12.2px;font-weight:700;fill:#10282D">Gitea origin</text>
+            <text x="234" y="320" text-anchor="middle" style="font-family:var(--mono);font-size:9.8px;fill:#3C565B">分支交换</text>
+            <text x="16" y="344" class="svg-caption">状态与校准在仓外 · 日志不含密钥</text>
+          </svg>
+          <figcaption><span>图 0 · 控制面与执行面</span><span>本机决策 → Orca 跨机 → 远端执行</span></figcaption>
+        </figure>
+      </div>
+
+      <div class="principles" aria-label="四条设计约定">
+        <div class="principle">
+          <span class="p-label">任务归属</span>
+          <b>没有“本机专属任务”</b>
+          <p>远程是完整等价环境。纯命令走远端终端；需推理走远端 Claude；批量交给编排。</p>
+        </div>
+        <div class="principle">
+          <span class="p-label">环境依赖</span>
+          <b>测试配置可自建，敏感文件通知你</b>
+          <p>模板派生的测试配置允许在远端生成；真实凭据只列缺口、不搬运、不写入日志。</p>
+        </div>
+        <div class="principle">
+          <span class="p-label">资源调度</span>
+          <b>先读 Argus，再排队</b>
+          <p>可用内存要覆盖估算峰值加 3 GiB 预留；首版每台主机 1 个重型任务，命令固定 <code>-j 6</code>。</p>
+        </div>
+        <div class="principle">
+          <span class="p-label">发布边界</span>
+          <b>master 推送与部署停在闸门</b>
+          <p>master 只自动本地提交与合并；推送、发布与部署必须展示证据并在当前轮得到你的确认。</p>
+        </div>
+      </div>
+    </header>
+
+    <section class="chapter" id="overview">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">01</span>
+        <div>
+          <h2>谁负责决策，谁负责执行</h2>
+          <p>多机协同不新建一个服务，而是把现成的 <strong>Orca</strong> 当作跨机传输与执行通道、把 <strong>Argus</strong> 当作每台 Windows 主机的资源仪表盘，再用一个 Skill 加一组 PowerShell / cmd 原生脚本把分类、预检、排队、交接和护栏串起来。流程图里，蓝色是本机控制面，青绿色是远端主机动作，琥珀色是等你确认或补全的闸门，红色是风险与失败分支。</p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>角色</th><th>位置</th><th>负责什么</th><th>不负责什么</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Claude 会话 + Skill<br><span class="note">拟名 <code>yang-multi-host-collab</code></span></td>
+              <td>本机</td>
+              <td>理解意图；拆解与分类；决定路由；生成交接简报；展示确认闸门和等待补全的清单。</td>
+              <td>不绕过 Orca / Argus 私连远端；不越过 Git 护栏；不代替你确认 master 推送或部署。</td>
+            </tr>
+            <tr>
+              <td>PowerShell / cmd 原生脚本</td>
+              <td>本机（Windows）</td>
+              <td>主机与项目发现、Argus 探测、环境预检、测试配置初始化、任务队列与主机槽位、远端作业启动与结果回收、校准库、handoff 收发、清理。</td>
+              <td>不依赖 Python / Node；不自动执行 push master 或部署；不把敏感文件写进日志或状态。</td>
+            </tr>
+            <tr>
+              <td>Orca 控制面</td>
+              <td>本机 CLI + 已配对远端 runtime</td>
+              <td>远端终端、worktree、独立 Claude 启动、orchestration 消息（含回执）、Run / Task / Worker 编排。</td>
+              <td>不负责资源判断与分支保护；Run 由本机 Orca 托管，不适合“关机离场”的交接。</td>
+            </tr>
+            <tr>
+              <td>Argus</td>
+              <td>每台 Windows 主机</td>
+              <td><code>get_overview</code> 提供 CPU、可用内存、进程数等快照；<code>get_history_series</code> 在历史可用后提供时间序列。</td>
+              <td>没有磁盘剩余空间字段（预检用系统命令补充）；刚安装时历史很短；不是廉价心跳。</td>
+            </tr>
+            <tr>
+              <td>Gitea origin + 仓外状态</td>
+              <td>远端 Git 服务 / 本机状态目录</td>
+              <td>Gitea 负责分支交换与长期仓库；仓外状态保存队列、校准记录、handoff 记录与阻塞清单。</td>
+              <td>不存放敏感依赖、口令、token 或密钥；不把调度状态与校准数据写进仓库。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tbl-caption">位置与职责边界按本期 Windows-only 范围描述；不新建 MCP，不引入 Node / Python 运行时。</p>
+
+      <div class="note-block">
+        <b>Token 消耗边界：</b>只有“需推理任务”的远端独立 Claude 与“批量编排”的 agent worker 会消耗 LLM token。纯命令任务通过 <code>orca terminal create</code> 在远端 PowerShell 中运行，交接准备、资源探测、回执解析和 Git 操作都由本机脚本完成，不消耗 LLM token。
+      </div>
+    </section>
+
+    <section class="chapter" id="routing">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">02</span>
+        <div>
+          <h2>先分类，再决定任务走哪条路</h2>
+          <p>所有任务先进入一个分类器：纯命令、需推理、批量任务分别进入三种不同的执行能力；凡是涉及 master 推送、部署发布或敏感依赖补全的动作，都先停下等你确认。分类依据任务本身，而不是环境缺了什么——远程是完整等价开发环境。</p>
+        </div>
+      </div>
+
+      <div class="diagram-panel" data-diagram>
+        <div class="panel-head">
+          <div class="panel-title"><h3>路由决策图</h3><span>输入 → 分类 → 四条出口</span></div>
+          <div class="panel-tools"><span class="scroll-hint">左右滑动查看</span><button class="zoom-btn" type="button">放大查看</button></div>
+        </div>
+        <div class="diagram-scroll">
+          <svg viewBox="0 0 1240 590" role="img" aria-label="任务分类与路由流程图：任务输入进入分类器，分流为纯命令任务、需推理任务、批量任务、确认类操作；前三类远程执行路径先经过环境预检，确认类操作进入等待人工确认的闸门。">
+            <defs>
+              <marker id="arr-routing" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+              <marker id="arr-routing-gate" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#AE5E13"/>
+              </marker>
+            </defs>
+
+            <!-- input & classifier -->
+            <foreignObject x="460" y="24" width="320" height="60">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">任务输入</div>
+                  <div class="fdesc">当前会话请求，或显式给出的批量任务清单</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 620 84 V 122" marker-end="url(#arr-routing)"/>
+
+            <foreignObject x="360" y="124" width="520" height="100">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">分</div>
+                <div class="fbody">
+                  <div class="ftitle">分类器：先拆解，再判定</div>
+                  <div class="fdesc">读取目标、文件范围、命令、依赖与平台约束；可执行任务拆成子任务；读不出或信息不足 → 暂停提问，不默认留在本机。</div>
+                  <div class="fbadge">输入形态：会话指令 · 批量清单 · 当前分支工作区</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- classifiers to categories -->
+            <path class="edge" d="M 430 224 V 270 H 163 V 322" marker-end="url(#arr-routing)"/>
+            <path class="edge" d="M 530 224 V 270 H 469 V 322" marker-end="url(#arr-routing)"/>
+            <path class="edge" d="M 700 224 V 270 H 775 V 322" marker-end="url(#arr-routing)"/>
+            <path class="edge edge--gate" d="M 810 224 V 270 H 1079 V 322" marker-end="url(#arr-routing-gate)"/>
+
+            <!-- four categories -->
+            <foreignObject x="24" y="324" width="278" height="110">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">A</div>
+                <div class="fbody">
+                  <div class="ftitle">纯命令任务</div>
+                  <div class="fdesc">构建、check、clippy、运行测试、脚本等不需要推理的步骤。</div>
+                  <div class="fbadge">→ 能力 1 · 任务分发（04） · 零 LLM token</div>
+                </div>
+              </div>
+            </foreignObject>
+            <foreignObject x="330" y="324" width="278" height="110">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">B</div>
+                <div class="fbody">
+                  <div class="ftitle">需推理任务</div>
+                  <div class="fdesc">改代码、排障、设计、验收判断等需要 agent 的工作。</div>
+                  <div class="fbadge">→ 能力 2 · 跨机 Handoff（05）</div>
+                </div>
+              </div>
+            </foreignObject>
+            <foreignObject x="636" y="324" width="278" height="110">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">C</div>
+                <div class="fbody">
+                  <div class="ftitle">批量任务</div>
+                  <div class="fdesc">多个可拆分子任务；存在依赖或文件重叠时需编排。</div>
+                  <div class="fbadge">→ 能力 3 · 批量编排（06）</div>
+                </div>
+              </div>
+            </foreignObject>
+            <foreignObject x="942" y="324" width="274" height="110">
+              <div class="fnode fnode--gate" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">D</div>
+                <div class="fbody">
+                  <div class="ftitle">确认类操作</div>
+                  <div class="fdesc">push master、部署 / 发布，以及敏感依赖补全。</div>
+                  <div class="fbadge">→ 停下，展示证据后等你确认</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- convergence -->
+            <path class="edge" d="M 163 434 V 476" marker-end="url(#arr-routing)"/>
+            <path class="edge" d="M 469 434 V 476" marker-end="url(#arr-routing)"/>
+            <path class="edge" d="M 775 434 V 476" marker-end="url(#arr-routing)"/>
+            <path class="edge edge--gate" d="M 1079 434 V 476" marker-end="url(#arr-routing-gate)"/>
+
+            <foreignObject x="24" y="478" width="892" height="78">
+              <div class="fnode fnode--artifact no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">环境预检（03）：三条远程路径的共同前置</div>
+                  <div class="fdesc">仓库与工具链检查 → 测试配置可自建 → 敏感依赖缺失时通知你补全并暂停该任务。预检通过后再进入对应能力的流程。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="942" y="478" width="274" height="78">
+              <div class="fnode fnode--gate no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">等待人工确认</div>
+                  <div class="fdesc">展示待推提交与 diff / 部署内容；当前轮明确确认后才执行。</div>
+                </div>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        <p class="diagram-note"><b>说明：</b>“确认类操作”不是一种执行能力，而是所有路径共享的闸门；敏感文件补全同样走这个闸门。识别不出或信息不足的任务不会默认回到本机，而是先停下列问题。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>分类器看什么</h3>
+          <ul class="info-list">
+            <li><b>任务形态</b>：纯命令、需要改代码/判断，还是一次包含多项子任务。</li>
+            <li><b>范围与冲突</b>：涉及哪些仓库、分支、目录与文件；同文件或同目录的子任务不并行。</li>
+            <li><b>资源画像</b>：按“仓库 + 命令”先查仓外校准库，未命中时用规则默认值，不拿未实测的数字当准数。</li>
+            <li><b>依赖关系</b>：任务之间的前置顺序、共享环境或构建缓存，构成批量编排的 DAG。</li>
+            <li><b>操作风险</b>：是否触碰 master、部署发布、真实敏感数据；触碰就转为确认类路径。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>不存在的类别：本机专属</h3>
+          <p>远程 Windows 主机也是完整开发环境。任务不会因为缺 <code>config.toml</code>、需要数据库或要跑真实测试而被判成“只能本机”。测试配置可以自建；真正的敏感依赖通知你补全，任务暂停而不是回退本机。本机只是候选主机之一，是否在本地跑由资源选择和你的指定决定。</p>
+          <div class="callout callout--gate">
+            <h4>失败后的去向</h4>
+            <p>纯命令任务若失败，先保留日志与退出码并回报；如果需要读代码、修错误或判断原因，再把它升级为“需推理任务”，走 Handoff 或由你决定是否本机处理。不会因为失败就悄悄把它改成本机专属。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="preflight">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">03</span>
+        <div>
+          <h2>环境预检：能自建的先自建，敏感的只通知你</h2>
+          <p>远程 Windows 主机被视为与本地等价的完整开发环境。预检只负责确认“这台主机现在能不能接这个任务”，缺什么就补什么；补齐测试配置是自动的，涉及真实敏感数据时绝不搬运或猜测，而是暂停相关任务并把缺口列清楚给你。</p>
+        </div>
+      </div>
+
+      <div class="diagram-panel" data-diagram>
+        <div class="panel-head">
+          <div class="panel-title"><h3>环境预检与依赖处理</h3><span>每一步都可能暂停并给出原因</span></div>
+          <div class="panel-tools"><span class="scroll-hint">左右滑动查看</span><button class="zoom-btn" type="button">放大查看</button></div>
+        </div>
+        <div class="diagram-scroll">
+          <svg viewBox="0 0 1240 610" role="img" aria-label="环境预检流程图：检查仓库工具链服务；缺失则暂停报告；检查测试配置，缺失可按模板自建；检查敏感依赖，缺失则通知用户补全并暂停该任务，齐全则环境就绪进入执行。">
+            <defs>
+              <marker id="arr-pre" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+              <marker id="arr-pre-gate" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#AE5E13"/>
+              </marker>
+              <marker id="arr-pre-teal" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#0D746C"/>
+              </marker>
+            </defs>
+
+            <foreignObject x="430" y="26" width="380" height="60">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">目标主机上的环境预检</div>
+                  <div class="fdesc">调度或 handoff 已选定目标主机与仓库、分支</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 620 86 V 122" marker-end="url(#arr-pre)"/>
+
+            <foreignObject x="400" y="124" width="440" height="78">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">1</div>
+                <div class="fbody">
+                  <div class="ftitle">仓库、工具链与服务</div>
+                  <div class="fdesc">Orca project setup 是否存在；工具链版本是否匹配；任务依赖的服务 / 端口是否可连。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <foreignObject x="900" y="124" width="316" height="78">
+              <div class="fnode fnode--risk" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">!</div>
+                <div class="fbody">
+                  <div class="ftitle">缺失或版本不符</div>
+                  <div class="fdesc">暂停该任务并报告缺口；不擅自安装工具链，也不退回本机。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge edge--alert" d="M 840 163 H 898" marker-end="url(#arr-pre)"/>
+            <text x="869" y="155" text-anchor="middle" class="edge-label edge-label--alert">异常</text>
+
+            <path class="edge" d="M 620 202 V 240" marker-end="url(#arr-pre)"/>
+
+            <foreignObject x="400" y="244" width="440" height="86">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">2</div>
+                <div class="fbody">
+                  <div class="ftitle">测试配置（如 <code>config.toml</code>）</div>
+                  <div class="fdesc">远端已有 → 直接使用，不覆盖；缺失 → 允许按仓库模板 / 示例或无真实密钥的测试配置生成。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <foreignObject x="900" y="244" width="316" height="86">
+              <div class="fnode fnode--artifact" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">自建边界与复现记录</div>
+                  <div class="fdesc">只做测试用途；不写入仓库、不提交；记录模板来源与配置指纹，本次任务复用。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge edge--dash" d="M 840 287 H 898" marker-end="url(#arr-pre)"/>
+            <text x="869" y="279" text-anchor="middle" class="edge-label">缺失</text>
+
+            <path class="edge" d="M 620 330 V 368" marker-end="url(#arr-pre)"/>
+
+            <foreignObject x="400" y="372" width="440" height="88">
+              <div class="fnode fnode--gate" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">3</div>
+                <div class="fbody">
+                  <div class="ftitle">敏感依赖是否齐全？</div>
+                  <div class="fdesc">真实凭据、token、私钥、生产数据等；按依赖清单与探测结果判断。</div>
+                  <div class="fbadge">齐全 → 第 4 步；缺失 → 通知补全</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="880" y="372" width="336" height="124">
+              <div class="fnode fnode--gate" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">!</div>
+                <div class="fbody">
+                  <div class="ftitle">暂停并通知你补全</div>
+                  <div class="fdesc">列出：目标主机 · 远端路径 · 缺失字段 · 用途 · 受阻塞任务。不自动复制本地秘密；无关任务继续。你补全后回到第 3 步重新探测。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge edge--gate" d="M 840 416 H 878" marker-end="url(#arr-pre-gate)"/>
+            <text x="859" y="408" text-anchor="middle" class="edge-label edge-label--gate">缺失</text>
+
+            <path class="edge" d="M 620 460 V 498" marker-end="url(#arr-pre-teal)"/>
+            <text x="633" y="486" class="edge-label" style="fill:#0D746C">齐全</text>
+
+            <foreignObject x="400" y="502" width="440" height="78">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">4</div>
+                <div class="fbody">
+                  <div class="ftitle">环境就绪 → 进入对应执行流程</div>
+                  <div class="fdesc">任务分发（04） / 跨机 Handoff（05） / 批量编排（06）；预检结果写入任务记录。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="24" y="372" width="330" height="124">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">自建清单与拦截清单</div>
+                  <div class="fdesc"><b>允许自建：</b>模板派生、无真实密钥的测试配置。<br><b>拦截并通知：</b>命中密钥扫描、缺少字段、无法确认是否敏感——一律不自动复制。</div>
+                </div>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        <p class="diagram-note"><b>说明：</b>“缺 config.toml”不会被判成只能本机运行。敏感依赖缺失只阻塞依赖它的任务，同一批里其他任务继续；补全后从第 3 步重新开始，不复用失败结果。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>测试配置：允许在远端自建</h3>
+          <ul class="info-list">
+            <li><b>来源</b>：优先使用仓库内的模板 / 示例（例如 <code>*.example</code>），或在通过密钥扫描后参考本地测试配置；绝不生成生产配置。</li>
+            <li><b>落点</b>：目标主机的 worktree 内、保持 gitignored；不写进仓库历史，不随分支推送。</li>
+            <li><b>记录</b>：在仓外任务记录写入模板路径或提交号、生成时间与配置指纹，方便复现“为什么这次结果不同”。</li>
+            <li><b>已有配置</b>：目标主机若已有测试配置，直接使用，不擅自覆盖；需要修改时先说明。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>敏感依赖：只通知你补全</h3>
+          <p>真实凭据、token、私钥、生产数据库或外部服务凭据不在自动处理范围内。预检发现缺口时生成“待补全清单”，你补上后重新探测即可继续；被阻塞期间状态为“等待用户补全”，不会谎报失败或降级成本机任务。</p>
+          <div class="callout callout--gate">
+            <h4>通知必须说清楚五件事</h4>
+            <p>目标主机 · 远端文件路径 · 缺失的字段或环境变量名 · 这份依赖用于什么 · 哪些任务被阻塞。只列字段名与用途，不回显任何可能的值。</p>
+          </div>
+          <div class="callout callout--risk">
+            <h4>自建不等于“把本地文件统统拷过去”</h4>
+            <p>允许清单只覆盖模板派生的测试配置；密钥扫描命中或无法判断时，一律按敏感处理并通知你。日志、状态库、校准库与交接简报都不得出现敏感值。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="dispatch">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">04</span>
+        <div>
+          <h2>能力一 · 任务分发：让资源决定去哪台机器</h2>
+          <p>纯命令任务不需要远端 Claude，也不消耗 LLM token。本机脚本先读取每台 Windows 主机的 Argus 数据、计算候选主机，再按阈值排队；满足条件后通过 Orca 在远端建立工作树、启动 PowerShell 作业、回收退出码与日志，并把本次实测写回校准库。</p>
+        </div>
+      </div>
+
+      <h3>调度循环：先看资源，再决定启动与否</h3>
+      <div class="diagram-panel" data-diagram>
+        <div class="panel-head">
+          <div class="panel-title"><h3>资源感知调度循环</h3><span>队列 · 探测 · 阈值 · 回收</span></div>
+          <div class="panel-tools"><span class="scroll-hint">左右滑动查看</span><button class="zoom-btn" type="button">放大查看</button></div>
+        </div>
+        <div class="diagram-scroll">
+          <svg viewBox="0 0 1040 542" role="img" aria-label="资源感知调度循环图：待执行队列到采集主机资源、过滤与打分、阈值判断；不满足时排队等待并回到采集，满足时启动执行，完成后回收、校准并释放槽位。">
+            <defs>
+              <marker id="arr-d1" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+              <marker id="arr-d1-gate" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#AE5E13"/>
+              </marker>
+              <marker id="arr-d1-teal" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#0D746C"/>
+              </marker>
+            </defs>
+
+            <foreignObject x="24" y="40" width="244" height="96">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">1</div>
+                <div class="fbody">
+                  <div class="ftitle">待执行队列</div>
+                  <div class="fdesc">已分类、已过预检的纯命令任务：仓库 / 分支 / 命令 / 估算。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 268 88 H 298" marker-end="url(#arr-d1)"/>
+
+            <foreignObject x="300" y="40" width="336" height="96">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">2</div>
+                <div class="fbody">
+                  <div class="ftitle">采集每台 Windows 主机</div>
+                  <div class="fdesc">Argus <code>get_overview</code>：可用内存 / CPU / 进程；构建盘余量用 OS 命令补位；缺 Argus 时用 <code>orca diagnostics memory</code> 兜底。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 636 88 H 666" marker-end="url(#arr-d1)"/>
+
+            <foreignObject x="668" y="40" width="336" height="96">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">3</div>
+                <div class="fbody">
+                  <div class="ftitle">过滤与打分</div>
+                  <div class="fdesc">已配对 win32 主机 + 仓库 setup + 工具链就绪；按可用内存、空闲重型槽位选候选。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 836 136 V 172" marker-end="url(#arr-d1)"/>
+
+            <foreignObject x="668" y="174" width="336" height="108">
+              <div class="fnode fnode--gate" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">4</div>
+                <div class="fbody">
+                  <div class="ftitle">是否满足阈值？</div>
+                  <div class="fdesc">可用内存 ≥ 估算峰值 + 3 GiB；构建盘余量足够；该主机重型任务槽位为空。</div>
+                  <div class="fbadge">任一条件不满足 → 不启动，回队列等待</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge edge--gate" d="M 668 228 H 638" marker-end="url(#arr-d1-gate)"/>
+            <text x="653" y="220" text-anchor="middle" class="edge-label edge-label--gate">否</text>
+
+            <foreignObject x="300" y="188" width="336" height="80">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">排队等待</div>
+                  <div class="fdesc">不抢跑；主机状态变化或下次轮询时重新采集，任务仍在队列中。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge edge--dash" d="M 468 188 V 140" marker-end="url(#arr-d1)"/>
+            <text x="478" y="166" class="edge-label">重检</text>
+
+            <path class="edge" d="M 836 282 V 328" marker-end="url(#arr-d1-teal)"/>
+            <text x="848" y="308" class="edge-label" style="fill:#0D746C">是</text>
+
+            <foreignObject x="656" y="330" width="360" height="90">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">5</div>
+                <div class="fbody">
+                  <div class="ftitle">启动并跟踪本次执行</div>
+                  <div class="fdesc">走下方「远端执行时序」；占用一个重型槽位；首版每台主机同时 1 个重型任务，命令固定 <code>-j 6</code>。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 836 420 V 444" marker-end="url(#arr-d1)"/>
+
+            <foreignObject x="656" y="446" width="360" height="80">
+              <div class="fnode fnode--artifact no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">回收：结果 / 校准 / 释放槽位</div>
+                  <div class="fdesc">写校准库；成功后清理工作树、失败保留；槽位释放后重新检查队列。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="24" y="330" width="576" height="150">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">阈值从哪里来</div>
+                  <div class="fdesc">先按「仓库 + 命令」查仓外校准库中的实测峰值、耗时与 target 占用；未命中时用规则默认值，命中后下次用实测替换。Argus 读数只是当前快照，不当作未来承诺；历史序列充足后用 <code>get_history_series</code> 复核。<br>默认值可配置：内存预留 3 GiB；每主机重型槽位 1；构建 <code>-j 6</code>。</div>
+                </div>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        <p class="diagram-note"><b>注意：</b>“可用内存 ≥ 估算 + 3 GiB”是启动门槛，不是性能预测。所有阈值都可以在仓外配置覆盖；实测数字见第 09 节。</p>
+      </div>
+
+      <h3>远端执行时序：一次作业如何落到另一台 Windows 主机</h3>
+      <div class="diagram-panel" data-diagram>
+        <div class="panel-head">
+          <div class="panel-title"><h3>远端终端作业时序</h3><span>本机脚本 ↔ Orca ↔ 远端 PowerShell / Argus</span></div>
+          <div class="panel-tools"><span class="scroll-hint">左右滑动查看</span><button class="zoom-btn" type="button">放大查看</button></div>
+        </div>
+        <div class="diagram-scroll">
+          <svg viewBox="0 0 1240 542" role="img" aria-label="远端终端作业时序泳道图：本机脚本准备分支和预检；Orca 在远端建立工作树并启动终端；远端 PowerShell 运行作业，Argus 采样快照；结果落盘并短回执，Orca 读回后本机解析、写校准库并清理。">
+            <defs>
+              <marker id="arr-d2" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+            </defs>
+
+            <!-- swim lanes -->
+            <rect class="lane lane--local" x="24" y="20" width="256" height="498"/>
+            <rect class="lane lane--dark" x="288" y="20" width="280" height="498"/>
+            <rect class="lane lane--remote" x="576" y="20" width="372" height="498"/>
+            <rect class="lane lane--remote" x="956" y="20" width="260" height="498"/>
+            <text x="38" y="43" class="lane-title">本机 · 脚本</text>
+            <text x="266" y="43" text-anchor="end" class="lane-sub">skills/scripts</text>
+            <text x="302" y="43" class="lane-title">Orca 控制面</text>
+            <text x="554" y="43" text-anchor="end" class="lane-sub">CLI / 配对</text>
+            <text x="590" y="43" class="lane-title">远端 Windows 主机 · 终端</text>
+            <text x="934" y="43" text-anchor="end" class="lane-sub">PowerShell</text>
+            <text x="970" y="43" class="lane-title">远端 · 观测 / 文件</text>
+            <text x="1202" y="43" text-anchor="end" class="lane-sub">Argus / logs</text>
+
+            <!-- row 1 -->
+            <foreignObject x="38" y="78" width="228" height="128">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">1</div>
+                <div class="fbody">
+                  <div class="ftitle">准备分支与预检</div>
+                  <div class="fdesc">确认任务与估算；按 Git 护栏推送可拉取的非 master 分支；触发环境预检（03）。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 266 142 H 300" marker-end="url(#arr-d2)"/>
+
+            <foreignObject x="302" y="78" width="252" height="132">
+              <div class="fnode fnode--plain" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">2</div>
+                <div class="fbody">
+                  <div class="ftitle">fetch + 建远端工作树</div>
+                  <div class="fdesc">先 <code>git fetch origin</code>；再 <code>orca worktree create --base-branch origin/&lt;branch&gt; --no-parent --setup skip</code>；记下远端路径与实际分支。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 428 210 V 220" marker-end="url(#arr-d2)"/>
+
+            <!-- row 2 -->
+            <foreignObject x="302" y="222" width="252" height="132">
+              <div class="fnode fnode--plain" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">3</div>
+                <div class="fbody">
+                  <div class="ftitle">启动远端终端</div>
+                  <div class="fdesc"><code>orca terminal create --environment &lt;host&gt; --worktree path:&lt;远端路径&gt;</code>，用 <code>-EncodedCommand</code> 启动作业脚本；不拉 Claude。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 554 288 H 588" marker-end="url(#arr-d2)"/>
+
+            <foreignObject x="590" y="222" width="344" height="132">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">4</div>
+                <div class="fbody">
+                  <div class="ftitle">作业脚本运行（PowerShell）</div>
+                  <div class="fdesc">执行单条命令（如 <code>cargo test --locked -j 6</code>）；完整日志写远端文件；终端只打印短字段；退出码与耗时写入结果文件。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 934 288 H 968" marker-end="url(#arr-d2)"/>
+
+            <foreignObject x="970" y="222" width="232" height="132">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">5</div>
+                <div class="fbody">
+                  <div class="ftitle">Argus 快照 + 采样</div>
+                  <div class="fdesc">作业前后取 <code>get_overview</code>；包装脚本采样进程峰值与最小空闲；历史可用时用 <code>get_history_series</code> 复核。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge" d="M 762 354 V 380" marker-end="url(#arr-d2)"/>
+            <text x="772" y="371" class="edge-label">完成后</text>
+
+            <!-- row 3 -->
+            <foreignObject x="590" y="382" width="344" height="112">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">6</div>
+                <div class="fbody">
+                  <div class="ftitle">结果落盘 + 短回执</div>
+                  <div class="fdesc">结果 JSON 与日志留在远端文件；终端只输出 <code>key=value</code> 短字段（退出码 / 耗时 / target 大小 / 峰值），避免长 JSON 被终端宽度折行。必要时分块回读。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 590 438 H 556" marker-end="url(#arr-d2)"/>
+
+            <foreignObject x="302" y="382" width="252" height="112">
+              <div class="fnode fnode--plain" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">7</div>
+                <div class="fbody">
+                  <div class="ftitle">读回结果</div>
+                  <div class="fdesc"><code>orca terminal read</code> 读取短回执；必要时读取结果文件；<code>terminal close</code> 关闭验证终端。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 302 438 H 268" marker-end="url(#arr-d2)"/>
+
+            <foreignObject x="38" y="382" width="228" height="112">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">8</div>
+                <div class="fbody">
+                  <div class="ftitle">解析 → 校准 → 清理</div>
+                  <div class="fdesc">写仓外校准库；成功清理工作树、失败保留供排查；分支按 Git 护栏处理。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="970" y="382" width="232" height="112">
+              <div class="fnode fnode--artifact no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">远端留下的东西</div>
+                  <div class="fdesc">完整日志与结果文件；成功后工作树可清理。摘要写入仓外状态，摘要里不含密钥。</div>
+                </div>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        <p class="diagram-note"><b>实测得到的两条操作经验：</b>长 JSON 经终端读回会被折行，所以结果用短字段回执或文件；用 base64 的 <code>-EncodedCommand</code> 启动脚本，避免 Windows 引号转义问题。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>资源依据：Argus 优先，Orca 兜底</h3>
+          <ul class="info-list">
+            <li><b>本机</b>：Claude 会话可直接用 Argus MCP 的 <code>get_overview</code>；脚本也可直接启动 <code>argus.exe --mcp</code> 读取同一份数据。</li>
+            <li><b>远端</b>：通过 Orca 终端运行 PowerShell 客户端，以 JSON-RPC stdio 调 <code>argus.exe --mcp</code>，零 LLM token；按响应 id 匹配并跳过通知消息，只回传短字段。</li>
+            <li><b>兜底</b>：Argus 不可用时退回 <code>orca diagnostics memory</code>；它会做完整进程扫描，只适合点时诊断，不能当心跳频繁轮询。</li>
+            <li><b>磁盘</b>：Argus 总览没有磁盘剩余空间字段，预检脚本在主机本地用系统命令补充，一并纳入准入判断。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>结果与校准库</h3>
+          <p>每个纯命令作业结束后，本机脚本记录：命令、仓库与工具链版本、主机、耗时、进程峰值、主机最小空闲内存、target 占用、退出码与样本数。下一次同一「仓库 + 命令」直接用实测值替换默认估算；失败作业不自动清理日志与工作树，成功作业清理工作树释放磁盘。</p>
+          <div class="callout callout--risk">
+            <h4>两条硬边界</h4>
+            <p>并发只算本调度器自己占用的“重型槽位”；外部进程不纳入判断，只能通过 Argus 当前可用内存门槛躲避。作业期间不并行共享工作树或 target，避免构建锁与内存翻倍。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="handoff">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">05</span>
+        <div>
+          <h2>能力二 · 跨机 Handoff：把会话上下文交出去，并确认对方收到</h2>
+          <p>适合“笔记本要关机 / 上飞机，任务继续在远端跑”的场景：把当前工作推到非 master 的交接分支，在远端建独立 Claude 窗口，通过 Orca 消息发送自包含的交接简报，并要求对端显式回执。远端 Claude 是独立终端会话，不依赖本机 Orca Run 持续在线。</p>
+        </div>
+      </div>
+
+      <div class="diagram-panel" data-diagram>
+        <div class="panel-head">
+          <div class="panel-title"><h3>单任务 Handoff 泳道图</h3><span>本机 / Orca / 远端主机 / Gitea 与批量</span></div>
+          <div class="panel-tools"><span class="scroll-hint">左右滑动查看</span><button class="zoom-btn" type="button">放大查看</button></div>
+        </div>
+        <div class="diagram-scroll">
+          <svg viewBox="0 0 1240 844" role="img" aria-label="跨机 Handoff 泳道流程图：本机准备交接分支并 push 到 Gitea，Orca 在远端 fetch 并建工作树，启动独立 Claude 并等到就绪，本机发送带回执命令的交接简报，远端读取并 ACK，回执到达本机后远端执行任务。底部标注未写回执指令会超时的实测坑。">
+            <defs>
+              <marker id="arr-h" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+              <marker id="arr-h-teal" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#0D746C"/>
+              </marker>
+              <marker id="arr-h-blue" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#1E5D85"/>
+              </marker>
+            </defs>
+
+            <!-- lanes -->
+            <rect class="lane lane--local" x="24" y="20" width="288" height="800"/>
+            <rect class="lane lane--dark" x="320" y="20" width="256" height="800"/>
+            <rect class="lane lane--remote" x="584" y="20" width="372" height="800"/>
+            <rect class="lane lane--dark" x="964" y="20" width="252" height="800"/>
+            <text x="38" y="43" class="lane-title">本机 · Claude / 脚本</text>
+            <text x="298" y="43" text-anchor="end" class="lane-sub">控制</text>
+            <text x="334" y="43" class="lane-title">Orca 控制面</text>
+            <text x="562" y="43" text-anchor="end" class="lane-sub">配对 · 消息</text>
+            <text x="598" y="43" class="lane-title">远端 Windows 主机</text>
+            <text x="942" y="43" text-anchor="end" class="lane-sub">Orca runtime / Claude</text>
+            <text x="978" y="43" class="lane-title">Gitea 与批量</text>
+            <text x="1202" y="43" text-anchor="end" class="lane-sub">origin / sessions</text>
+
+            <!-- row 1 -->
+            <foreignObject x="38" y="82" width="260" height="116">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">1</div>
+                <div class="fbody">
+                  <div class="ftitle">准备交接分支</div>
+                  <div class="fdesc">从当前 HEAD 开非 master 的 <code>handoff/&lt;slug&gt;</code> 分支并提交 WIP；敏感扫描；忽略文件、大文件与未确认的新文件不带上。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 298 140 H 976" marker-end="url(#arr-h)"/>
+            <text x="636" y="132" text-anchor="middle" class="edge-label">2  git push origin handoff/&lt;slug&gt;（非 master 允许自动）</text>
+
+            <foreignObject x="978" y="82" width="224" height="116">
+              <div class="fnode fnode--artifact" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">Gitea 收到分支</div>
+                  <div class="fdesc">交接代码与 WIP 提交可从 origin 拉取；不包含敏感文件。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- row 2 -->
+            <path class="edge" d="M 1090 198 V 208 H 448 V 218" marker-end="url(#arr-h)"/>
+            <text x="560" y="202" class="edge-label">3  fetch origin</text>
+
+            <foreignObject x="334" y="220" width="228" height="152">
+              <div class="fnode fnode--plain" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">3</div>
+                <div class="fbody">
+                  <div class="ftitle">远端 fetch + 建工作树</div>
+                  <div class="fdesc"><code>orca worktree create</code>（<code>--base-branch origin/handoff/… --no-parent --setup skip</code>）；记录远端路径与实际分支名（可能带前缀，如 <code>&lt;前缀&gt;/</code>）。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 562 296 H 596" marker-end="url(#arr-h)"/>
+
+            <foreignObject x="598" y="220" width="344" height="152">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">4</div>
+                <div class="fbody">
+                  <div class="ftitle">启动独立 Claude 并握手</div>
+                  <div class="fdesc"><code>orca agent launch --agent claude --environment &lt;host&gt; --worktree path:&lt;远端路径&gt; --surface terminal --prompt &lt;单行 bootstrap&gt;</code> → <code>term_…</code>；终端确认 READY 再发交接。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- ready back to local -->
+            <path class="edge edge--dash" d="M 770 372 V 384 H 168 V 394" marker-end="url(#arr-h-blue)"/>
+            <text x="580" y="379" text-anchor="middle" class="edge-label">就绪</text>
+
+            <!-- row 3 -->
+            <foreignObject x="38" y="396" width="260" height="136">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">5</div>
+                <div class="fbody">
+                  <div class="ftitle">组装并发送交接</div>
+                  <div class="fdesc"><code>orca orchestration send --on &lt;host&gt; --to &lt;term&gt; --type handoff --body-file &lt;简报&gt;</code>；简报含任务状态、验收、约束与回执命令。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 298 464 H 332" marker-end="url(#arr-h)"/>
+
+            <foreignObject x="334" y="424" width="228" height="80">
+              <div class="fnode fnode--plain" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">6</div>
+                <div class="fbody">
+                  <div class="ftitle">消息投递 msg_…</div>
+                  <div class="fdesc">Orca 把交接消息排入远端 Claude 的邮箱。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 562 464 H 596" marker-end="url(#arr-h)"/>
+
+            <foreignObject x="598" y="396" width="344" height="136">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">7</div>
+                <div class="fbody">
+                  <div class="ftitle">远端 Claude 读取并回执 ACK</div>
+                  <div class="fdesc">收到提醒 → <code>orca orchestration check --terminal &lt;term&gt; --json</code> 取 <code>msg_…</code> → <code>orca orchestration reply --id &lt;msg&gt; --body 'ACK…'</code>；先回执再执行。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- row 4 -->
+            <path class="edge" d="M 770 532 V 542 H 448 V 572" marker-end="url(#arr-h)"/>
+            <path class="edge edge--teal" d="M 860 532 V 548" marker-end="url(#arr-h-teal)"/>
+
+            <foreignObject x="334" y="574" width="228" height="80">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">回执消息 msg_…</div>
+                  <div class="fdesc">由远端 Claude 的 <code>reply</code> 投递回本机。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 334 614 H 300" marker-end="url(#arr-h)"/>
+
+            <foreignObject x="38" y="550" width="260" height="126">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">8</div>
+                <div class="fbody">
+                  <div class="ftitle">等待并核对回执</div>
+                  <div class="fdesc"><code>orca orchestration check --wait</code> 读取 ACK；脚本用 <code>--peek</code> 旁观，不抢占主会话的消费；记录交接状态后才算完成。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="598" y="550" width="344" height="126">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">9</div>
+                <div class="fbody">
+                  <div class="ftitle">执行交接任务</div>
+                  <div class="fdesc">按简报继续开发 / 验证；阻塞或完成时用 <code>orca orchestration reply</code> 回报；非 master 自动推送，master 与部署先停下询问。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="978" y="550" width="224" height="126">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">批量 Handoff（M3）</div>
+                  <div class="fdesc"><code>orca agent list</code> + <code>orca agent read</code> 汇总多个会话 → 每个会话生成简报 → 复用本流程逐个发并等 ACK。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- risk bar -->
+            <foreignObject x="38" y="702" width="1142" height="92">
+              <div class="fnode fnode--risk no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">已实测的坑：简报里没有回执命令，交接会被误判完成</div>
+                  <div class="fdesc">远端 Claude 只会把 ACK 打印在自己的终端里，本机 <code>orca orchestration check --wait</code> 收不到任何回复并超时。处理：简报必须内嵌上面那两条 <code>check</code> / <code>reply</code> 命令；超时先 <code>orca terminal read</code> 看远端屏幕，再重发带明确回执步骤的消息；收到 <code>reply</code> 之前不算交接完成。</div>
+                </div>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        <p class="diagram-note"><b>关键区别：</b>第 4 步使用的是独立终端 Claude，不创建受本地 Orca 托管的 worker，所以本机关机不打断远端任务。第 8 步的 ACK 核对是本机脚本完成交接的必要条件。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>交接简报必须自包含</h3>
+          <ul class="info-list">
+            <li><b>目标与验收</b>：要做完什么、怎样算完成、哪些决定仍要找用户确认。</li>
+            <li><b>当前进度</b>：已完成 / 待办 / 已知阻塞；不要把“请从零开始探索”当交接。</li>
+            <li><b>代码坐标</b>：分支、commit、远端工作树路径；未提交 WIP 已进入交接分支。</li>
+            <li><b>约束</b>：master 推送与部署必须等确认；敏感文件不写入日志；同文件冲突提醒。</li>
+            <li><b>复现与验证</b>：要运行的命令、工具链、期望退出码与需要的测试配置。</li>
+            <li><b>回执协议</b>：写清 <code>orca orchestration check</code> 取 id、<code>reply --id</code> 回复 ACK 的命令，以及目标终端 handle。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>回执命令要写进消息正文</h3>
+          <p>Orca 的终端 agent 会收到“有消息”的提醒，但只有明确要求才会走 Orca 回信；只回答在终端屏幕里，本机的 <code>check --wait</code> 是看不到的。下面的命令按占位符传给远端 Claude：</p>
+          <pre># 远端 Claude：取消息 id，再回执
+orca orchestration check --terminal &lt;term_handle&gt; --json
+orca orchestration reply --id &lt;msg_id&gt; --body "ACK: 已接手 &lt;task&gt;"
+
+# 本机：等待回执（脚本旁观用 --peek，不消费消息）
+orca orchestration check --peek --wait --timeout-ms 90000 --json</pre>
+          <div class="callout callout--proof">
+            <h4>已实测的链路</h4>
+            <p>独立 <code>orca agent launch</code> 能返回 <code>term_…</code> 并启动远端 Claude；写出显式回执步骤后，<code>orca orchestration reply --id</code> 的回执能回到本机并被 <code>check</code> 读到；远端窗口也能调用 Argus MCP 读取资源。</p>
+          </div>
+          <div class="callout callout--gate">
+            <h4>确认与消费约定</h4>
+            <p>本机 Claude 主会话与脚本不要同时消费同一个消息邮箱：由主会话读并核对，或由脚本以 <code>--peek</code> 旁观，职责固定。收到 <code>reply</code> 才能标记 handoff 完成；超时按终端画面排查，不能假定对方已知晓。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="batch">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">06</span>
+        <div>
+          <h2>能力三 · 批量编排：把多子任务排成有依赖的图</h2>
+          <p>当输入是一张需求表或多项独立工作，先拆子任务、检查文件重叠与依赖关系，再使用 Orca 的 Run / Task / Worker 原语分发。它的重点是“并行之前先证明可以并行”，以及汇总后仍由你决定 master 与发布。M4 实现并验证这一能力。</p>
+        </div>
+      </div>
+
+      <div class="diagram-panel" data-diagram>
+        <div class="panel-head">
+          <div class="panel-title"><h3>批量分发与编排流程</h3><span>拆解 · 冲突检查 · Run/Task/Worker · 汇合与闸门</span></div>
+          <div class="panel-tools"><span class="scroll-hint">左右滑动查看</span><button class="zoom-btn" type="button">放大查看</button></div>
+        </div>
+        <div class="diagram-scroll">
+          <svg viewBox="0 0 1240 460" role="img" aria-label="批量编排流程图：拆解任务并分组，做冲突与依赖检查，建立 Orca Run 与 Task 依赖，worker-start 在目标主机执行，汇总审阅接入，需要 master 或部署时经过确认闸门。底部说明 Run 由本机托管，不适用于关机交接。">
+            <defs>
+              <marker id="arr-b" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+              <marker id="arr-b-gate" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#AE5E13"/>
+              </marker>
+            </defs>
+
+            <foreignObject x="24" y="44" width="250" height="96">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">1</div>
+                <div class="fbody">
+                  <div class="ftitle">拆解与分组</div>
+                  <div class="fdesc">批量需求拆成子任务；记录文件范围、依赖、资源估算与建议的模型层级。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 274 92 H 306" marker-end="url(#arr-b)"/>
+
+            <foreignObject x="308" y="44" width="250" height="96">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">2</div>
+                <div class="fbody">
+                  <div class="ftitle">冲突与依赖检查</div>
+                  <div class="fdesc">同文件 / 同目录的子任务不并行；生成 DAG；共享构建缓存或同一环境的任务串行化。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 558 92 H 590" marker-end="url(#arr-b)"/>
+
+            <foreignObject x="592" y="44" width="270" height="96">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">3</div>
+                <div class="fbody">
+                  <div class="ftitle">建立 Run / Task</div>
+                  <div class="fdesc"><code>orca run-create</code>；<code>orca task-create --deps</code> 写入依赖；为每个任务指定 <code>model</code> / <code>effort</code>。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 862 92 H 894" marker-end="url(#arr-b)"/>
+
+            <foreignObject x="896" y="44" width="320" height="96">
+              <div class="fnode fnode--remote" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">4</div>
+                <div class="fbody">
+                  <div class="ftitle"><code>worker-start --on &lt;主机&gt;</code></div>
+                  <div class="fdesc">在目标主机启动 worker；<code>worker-list --include-remote</code> 监控；各任务按依赖释放，状态汇总回 Run。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge" d="M 1056 140 V 194" marker-end="url(#arr-b)"/>
+
+            <foreignObject x="592" y="196" width="624" height="104">
+              <div class="fnode fnode--local" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">5</div>
+                <div class="fbody">
+                  <div class="ftitle">汇总、审阅与接入</div>
+                  <div class="fdesc">收集 <code>status</code> / <code>worker_done</code> / <code>merge_ready</code> / <code>escalation</code>；冲突或需决策的升级由你处理；按依赖顺序整合分支、在本地合并与验收。验收后的 master 推送、部署 / 发布仍走确认闸门。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge edge--gate" d="M 592 248 H 560" marker-end="url(#arr-b-gate)"/>
+
+            <foreignObject x="308" y="196" width="250" height="104">
+              <div class="fnode fnode--gate" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fstep">6</div>
+                <div class="fbody">
+                  <div class="ftitle">确认闸门</div>
+                  <div class="fdesc">master push、合并后的发布、部署 / 发布：先停下展示提交与 diff，当前轮得到你的明确确认才执行。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="24" y="196" width="250" height="104">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">并行之前的三条纪律</div>
+                  <div class="fdesc">文件范围不明 → 不并行；有依赖 → 建边；模型 / effort 按复杂度分层，避免把昂贵模型铺满整张任务表。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <foreignObject x="24" y="340" width="1192" height="88">
+              <div class="fnode fnode--risk no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">不要把批量编排当成关机交接</div>
+                  <div class="fdesc">Orca 的 Run、任务表与协调器留在本机 Orca；本机关机或掉线时无人监管与收尾。需要关机离场时走能力 2 的独立 Claude Handoff（独立终端会话，不依赖本机 Run）。</div>
+                </div>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        <p class="diagram-note"><b>适用范围：</b>批量编排适合多项有依赖、需要汇总审阅的工作；它是 LLM token 消耗路径，不是纯命令任务的首选。单条命令使用能力一；需要关机交接的推理任务使用能力二。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>为什么先做冲突检查</h3>
+          <p>并行 worker 最昂贵的失败不是慢，而是两个分支改了同一个文件再来回解决冲突。因此调度前要求每个子任务声明涉及的文件或目录范围：范围重叠的子任务进入同一串行层；范围不清楚时默认不并行，先让用户确认或由规划步骤补全。</p>
+          <ul class="info-list">
+            <li><b>依赖图</b>：用 <code>task-create --deps</code> 表达前置任务；只有依赖满足的 worker 才会启动。</li>
+            <li><b>资源与槽位</b>：重型编译类任务复用第 04 节的每主机槽位和 Argus 门槛，不因为批量就放大并发。</li>
+            <li><b>升级出口</b>：worker 遇到决策或冲突时发回 escalation / question，主会话汇总后展示给你，不静默猜测。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>批量不会绕过同一条发布底线</h3>
+          <p>worker 可以在非 master 分支自动提交、推送和产出 <code>merge_ready</code>；整合、本地合并可以自动或按任务策略执行，但 <strong>向 master 推送、部署与发布</strong>仍然要展示提交和 diff 并等待你的当前轮确认。</p>
+          <div class="callout callout--proof">
+            <h4>M4 的验收重点</h4>
+            <p>用虚构的脱敏任务表验证：依赖顺序正确、文件重叠的任务没有并发、worker 在远端正确启动并能汇总、取消/失败可追踪、关机场景明确拒用批量编排并引导到 Handoff。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="git-gate">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">07</span>
+        <div>
+          <h2>Git 护栏：自动化只能在允许的边界内动手</h2>
+          <p>master 是主开发分支，推送与部署必须由你把关。规则不靠远端 Claude 的“自觉”——它当前运行在 bypass permissions 下——而是同时落实到脚本护栏、本地 pre-push hook 与建议开启的 Gitea 服务端保护三层。</p>
+        </div>
+      </div>
+
+      <div class="diagram-panel" data-diagram>
+        <div class="panel-head">
+          <div class="panel-title"><h3>分支动作闸门</h3><span>master 与非 master 两类处理</span></div>
+          <div class="panel-tools"><span class="scroll-hint">左右滑动查看</span><button class="zoom-btn" type="button">放大查看</button></div>
+        </div>
+        <div class="diagram-scroll">
+          <svg viewBox="0 0 1240 650" role="img" aria-label="Git 护栏决策图：动作目标是 master 时再按动作类型分流：本地提交合并允许自动；push master 部署发布必须停下等确认；force reset delete 永不自动。非 master 自动处理，但自动删除仅限自动化创建或已证明合入 master 的分支。底部列出脚本护栏、pre-push hook、Gitea 服务端保护三层兜底。">
+            <defs>
+              <marker id="arr-g" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#3C565B"/>
+              </marker>
+              <marker id="arr-g-gate" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#AE5E13"/>
+              </marker>
+              <marker id="arr-g-red" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#9E3547"/>
+              </marker>
+              <marker id="arr-g-teal" markerWidth="9" markerHeight="9" refX="7.5" refY="4.5" orient="auto" markerUnits="strokeWidth">
+                <path d="M0 0 L9 4.5 L0 9 Z" fill="#0D746C"/>
+              </marker>
+            </defs>
+
+            <foreignObject x="430" y="24" width="380" height="60">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">即将执行的 Git / 部署动作</div>
+                  <div class="fdesc">新建分支 · 提交 · 合并 · push · 删除 · 部署命令</div>
+                </div>
+              </div>
+            </foreignObject>
+            <path class="edge" d="M 620 84 V 110" marker-end="url(#arr-g)"/>
+
+            <foreignObject x="380" y="112" width="480" height="84">
+              <div class="fnode fnode--gate no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">目标是 master 吗？</div>
+                  <div class="fdesc">或命中配置中的其他受保护主开发分支；部署 / 发布命令无论分支都先按确认路径处理。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge edge--teal" d="M 860 154 H 898" marker-end="url(#arr-g-teal)"/>
+            <text x="879" y="146" text-anchor="middle" class="edge-label" style="fill:#0D746C">否</text>
+
+            <foreignObject x="900" y="112" width="316" height="104">
+              <div class="fnode fnode--remote no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">非 master → 自动化</div>
+                  <div class="fdesc">新建 / 提交 / push / 删除 / 远端 worktree 自动处理；不触碰 master 历史。删除另有额外限制（下方）。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge edge--teal" d="M 1058 216 V 238" marker-end="url(#arr-g-teal)"/>
+            <foreignObject x="900" y="240" width="316" height="96">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">删除分支的额外限制</div>
+                  <div class="fdesc">仅自动删自动化创建的分支，或已证明合入 master 的分支；未合并的普通分支保留并提示。实际删除需显式 <code>git branch -D</code> + <code>git push origin --delete</code>。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge edge--gate" d="M 620 196 V 230" marker-end="url(#arr-g-gate)"/>
+            <text x="630" y="218" class="edge-label edge-label--gate">是</text>
+
+            <foreignObject x="420" y="232" width="400" height="82">
+              <div class="fnode fnode--gate no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">master 上的动作类型？</div>
+                  <div class="fdesc">本地提交 / 合并，推送或部署，还是改写 / 删除 master？</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- three branches -->
+            <path class="edge" d="M 460 314 V 342 H 189 V 378" marker-end="url(#arr-g)"/>
+            <text x="236" y="358" class="edge-label">本地 commit / merge</text>
+            <foreignObject x="24" y="380" width="330" height="92">
+              <div class="fnode fnode--local no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">允许自动，但只在本地</div>
+                  <div class="fdesc">master 的本地提交与本地合并可自动进行；不自动 push，不产生远端发布。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge edge--gate" d="M 620 314 V 378" marker-end="url(#arr-g-gate)"/>
+            <text x="632" y="358" class="edge-label edge-label--gate">push master / 部署</text>
+            <foreignObject x="420" y="380" width="400" height="108">
+              <div class="fnode fnode--gate no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">停下：展示证据，等你当前轮确认</div>
+                  <div class="fdesc">列出待推提交、diff 或部署目标与影响；你明确同意后才执行。没有确认就不推送、不部署、不“先做了再说”。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <path class="edge edge--alert" d="M 780 314 V 342 H 1051 V 378" marker-end="url(#arr-g-red)"/>
+            <text x="916" y="358" class="edge-label edge-label--alert">force / reset / delete</text>
+            <foreignObject x="886" y="380" width="330" height="92">
+              <div class="fnode fnode--risk no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">永不自动</div>
+                  <div class="fdesc">对 master 的 force push、reset、删除等破坏性操作直接拒绝，不存在自动执行路径。</div>
+                </div>
+              </div>
+            </foreignObject>
+
+            <!-- defense layers -->
+            <text x="24" y="520" class="svg-section">三层兜底：规则不靠提示词自律</text>
+            <foreignObject x="24" y="534" width="384" height="90">
+              <div class="fnode fnode--local no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">第一层 · 脚本护栏</div>
+                  <div class="fdesc">在每次创建 / 提交 / 推送 / 删除 / 部署动作前检查分支与动作类型；命中确认类就停下返回需要确认的结果。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <foreignObject x="428" y="534" width="384" height="90">
+              <div class="fnode fnode--plain no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">第二层 · 本地 pre-push hook</div>
+                  <div class="fdesc">阻止向 <code>refs/heads/master</code> 的推送；即使脚本漏检，也会在推送出口被截住。</div>
+                </div>
+              </div>
+            </foreignObject>
+            <foreignObject x="832" y="534" width="384" height="90">
+              <div class="fnode fnode--gate no-step" xmlns="http://www.w3.org/1999/xhtml">
+                <div class="fbody">
+                  <div class="ftitle">第三层 · Gitea 服务端保护（建议开启）</div>
+                  <div class="fdesc">远端 Claude 处于 bypass permissions；只有服务端分支保护能作为最后硬边界，拦截任何工具的误推。</div>
+                </div>
+              </div>
+            </foreignObject>
+          </svg>
+        </div>
+        <p class="diagram-note"><b>Orca 实测行为：</b>远端新建分支会自动加前缀（如 <code>&lt;前缀&gt;/</code>）；<code>orca worktree rm --force --delete-branch</code> 对未合并分支会返回 preserved，不会真正删除分支。自动清理因此必须显式处理，不能假设 worktree 命令顺手删掉了分支。</p>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>动作</th><th>master</th><th>非 master 分支</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>本地提交 / 本地合并</td><td>自动</td><td>自动</td></tr>
+            <tr><td>新建分支 / 远端 worktree</td><td>可创建指向 master 的新分支供开发；不改写 master</td><td>自动</td></tr>
+            <tr><td>push</td><td>停下，展示提交与 diff 后等你确认</td><td>自动</td></tr>
+            <tr><td>部署 / 发布命令</td><td colspan="2">无论分支，一律停下展示影响并等你当前轮确认</td></tr>
+            <tr><td>force / reset / delete</td><td>永不自动</td><td>允许自动；删除仅限自动化创建的或已证明合入 master 的分支</td></tr>
+            <tr><td>清理 worktree 与分支</td><td>不触碰 master</td><td>只清理自动化创建或已合入的；普通未合并分支保留并提示</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tbl-caption">脚本护栏在动作执行前判定；“确认”表示必须在本轮对话内展示证据并获得你的明确同意，不能沿用上一轮授权。</p>
+    </section>
+
+    <section class="chapter" id="state">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">08</span>
+        <div>
+          <h2>状态、校准与数据边界</h2>
+          <p>流程是否清楚，也取决于“每件事现在停在哪一步”。任务、环境阻塞、handoff 回执与校准记录都存入仓外状态目录，仓库里只保留 Skill、脚本与脱敏说明；任何敏感值都不进入日志、状态库或提示文本。</p>
+        </div>
+      </div>
+
+      <h3>任务状态流转</h3>
+      <div class="state-rail" role="group" aria-label="任务状态流转">
+        <span class="state-label">TASK</span>
+        <span class="state-item">排队<small>queued</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item">环境预检<small>preflight</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item gate">等待你补全<small>blocked_user</small></span><span class="state-arrow" aria-hidden="true">↺</span>
+        <span class="state-item">等待资源<small>waiting_resources</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item">准备远端<small>provisioning</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item">运行中<small>running</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item">回收<small>collecting</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item good">完成<small>done</small></span>
+        <span class="state-fail"><span class="state-arrow" aria-hidden="true">或</span><span class="state-item bad">失败<small>failed</small></span></span>
+      </div>
+      <p class="note">“等待你补全”只阻塞依赖敏感文件的任务；你补全后重新回到环境预检。失败保留远端日志与工作树，不自动清理；成功才按清理策略释放工作树与临时分支。</p>
+
+      <h3>Handoff 状态流转</h3>
+      <div class="state-rail" role="group" aria-label="Handoff 状态流转">
+        <span class="state-label">HANDOFF</span>
+        <span class="state-item">草稿<small>draft</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item">分支已推<small>branch_pushed</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item">远端就绪<small>remote_ready</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item">已发送<small>sent</small></span><span class="state-arrow" aria-hidden="true">→</span>
+        <span class="state-item good">已回执<small>acked</small></span>
+        <span class="state-arrow" aria-hidden="true">|</span>
+        <span class="state-item gate">超时复查<small>needs_attention</small></span>
+      </div>
+      <p class="note">没有收到远端 <code>reply</code> 之前不能算交接完成；“超时复查”分支会读取远端终端画面，确认对方是否收到、是否只是忘记按协议回执，再重发带明确指令的消息。</p>
+
+      <h3>记录什么、放在哪里</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>记录</th><th>关键字段</th><th>位置与生命周期</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Task（队列项）</td>
+              <td>id、类型、仓库 / 分支 / commit、命令或目标、估算、依赖、冲突文件集合、状态。</td>
+              <td>仓外状态目录；完成后保留摘要，供审计与校准。</td>
+            </tr>
+            <tr>
+              <td>HostSnapshot</td>
+              <td>主机、platform、仓库 setup 与工具链就绪、Argus 可用内存 / CPU / 进程、采样时间、当前重型槽位。</td>
+              <td>短时缓存 / 进程内存，不作为长期数据落盘。</td>
+            </tr>
+            <tr>
+              <td>CalibrationRecord</td>
+              <td><code>repo + command + toolchain</code> 键；峰值内存、耗时、target 占用、主机最小空闲、样本数、测量时间。</td>
+              <td>仓外校准库；每次作业结束后更新，不写仓库。</td>
+            </tr>
+            <tr>
+              <td>HandoffRecord</td>
+              <td>任务、目标主机、<code>term_…</code>、<code>msg_…</code>、远端工作树路径、实际分支名、ACK 时间、状态。</td>
+              <td>仓外状态目录；未回执记录标记 needs_attention。</td>
+            </tr>
+            <tr>
+              <td>BlockRecord（待补全）</td>
+              <td>缺失依赖类别、目标主机、远端路径、缺失字段 / 环境变量名、用途、被阻塞任务列表。</td>
+              <td>仓外状态目录；只存字段名与用途，不存任何值；你补全后关闭。</td>
+            </tr>
+            <tr>
+              <td>远端作业产物</td>
+              <td>完整日志、结果 JSON、target 目录；关键指标摘要回传本机。</td>
+              <td>远端主机；成功清理工作树释放 target，失败保留供排查。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tbl-caption">仓外目录示例：<code>%LOCALAPPDATA%\yang-skill\multi-host\</code>（可通过环境变量覆盖，具体名称在 M1 固化）。</p>
+
+      <div class="body-grid">
+        <div>
+          <h3>校准让估算越来越准</h3>
+          <p>第一次跑某个仓库的命令时，估算来自规则默认值；每次作业结束都会写入实测峰值、耗时与 target 占用。之后同一“仓库 + 命令 + 工具链”直接用历史实测，阈值判断随之收紧或放宽，不靠拍脑袋。</p>
+          <pre>启动条件示例：
+availableMiB  >=  estimatePeakMiB + 3072
+activeHeavyJobs(host) &lt;  1        # 首版
+cargo 参数: -j 6                   # 首版</pre>
+        </div>
+        <div>
+          <h3>数据不进仓库，也不进日志的秘密</h3>
+          <ul class="info-list">
+            <li><b>不进仓库</b>：队列、校准、handoff 记录与本地配置都放在仓外状态目录；仓库仅保留 Skill、脚本、参考文档与脱敏测试夹具。</li>
+            <li><b>不进日志</b>：生成的测试配置记录来源与指纹，不记录其中的密钥类值；敏感依赖只记录字段名、路径与用途。</li>
+            <li><b>不进提示</b>：交接简报不附带凭据或未确认的本地文件；只告诉远端“哪份敏感依赖需要等补全”或测试配置在哪。</li>
+            <li><b>不进提交</b>：通配忽略项、密钥扫描命中项、大文件与未确认的新文件不会被 WIP 提交带上。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="baseline">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">09</span>
+        <div>
+          <h2>Argus 探测机制与实测基线</h2>
+          <p>下面列出已经在本机与远端 Windows 主机上真实跑过的数据，以及仍待实测或人工配置的部分。实测数字是当前时点的样本，不是通用常量；设计确认后的实现阶段已补测真实 <code>cargo test</code> 运行（见本节下方），完整实现状态以 README / CHANGELOG 为准。</p>
+        </div>
+      </div>
+
+      <h3>怎么读取每台主机的资源</h3>
+      <div class="body-grid">
+        <div>
+          <ul class="info-list">
+            <li><b>本机</b>：Claude 会话里直接调用 Argus MCP 的 <code>get_overview</code>；脚本可以用同样的 <code>argus.exe --mcp</code> stdio 客户端，结果一致。</li>
+            <li><b>远端</b>：通过 <code>orca terminal create</code> 在远端启动 PowerShell 客户端，对 <code>argus.exe --mcp</code> 发送换行分隔的 JSON-RPC：初始化、<code>tools/call get_overview</code>，按响应 id 读取并取 <code>content[0].text</code> 里的 JSON。零 LLM token。</li>
+            <li><b>返回方式</b>：在远端解析完整 JSON 后只打印短 <code>key=value</code> 行；不要把长 JSON 原样打到终端——终端读回会按宽度折行，破坏 JSON。需要完整数据时写远端文件后分块读回。</li>
+            <li><b>兜底</b>：Argus 不可用时用 <code>orca diagnostics memory --environment &lt;host&gt; --json</code>。它做完整进程扫描，是点时诊断而不是便宜心跳；Windows 上 <code>loadAverage1m</code> 恒为 0，<code>totalCpu</code> 只覆盖 Orca 托管会话，所以只作近似参考。</li>
+          </ul>
+        </div>
+        <div>
+          <div class="callout callout--proof">
+            <h4>为什么不是 orca mcp</h4>
+            <p>两台的 <code>orca mcp list</code> 都是空数组：Argus 的 MCP 配置挂在 Claude 客户端一侧，不在 Orca 的 MCP 注册表。因此远端探测走“Orca 终端里直接调 <code>argus.exe --mcp</code>”，而不是 <code>orca mcp</code>。</p>
+          </div>
+          <div class="callout callout--gate">
+            <h4>Argus 之外还要补两项</h4>
+            <p>总览的磁盘数组只有活动率、读写速率等，没有“剩余空间”。预检脚本在主机本地用系统命令读取构建盘剩余空间，与 Argus 内存读数合并成 HostSnapshot。刚安装 Argus 时历史序列很短，调度初期只用当前快照。</p>
+          </div>
+          <div class="callout callout--risk">
+            <h4>JSON-RPC 客户端要按 id 匹配</h4>
+            <p>实测首次解析失败出现在把非目标响应/通知当成结果时（<code>ConvertFrom-Json</code> 报非 JSON 片段）。客户端必须逐行读取、跳过通知、只取与请求 id 匹配的 JSON，并设置超时与失败回退。</p>
+          </div>
+        </div>
+      </div>
+
+      <h3>实测主机与 Argus 读数</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>项目</th><th>本机</th><th>远端 Windows 主机（实测时）</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>处理器</td><td>16 核 / 22 逻辑处理器</td><td>24 核 / 32 逻辑处理器（i9-14900K）</td></tr>
+            <tr><td>内存容量级别</td><td>约 32 GiB</td><td>约 32 GiB</td></tr>
+            <tr><td>Argus 可用内存读数</td><td>11,855.9 MiB（当次快照）</td><td>12,587 MiB（stdio 直接查询）<br>12,178.8 MiB（远端新 Claude 窗口内 MCP 查询）</td></tr>
+            <tr><td>usedPercent</td><td>63.2%</td><td>62.5%（远端新窗口那次数值）</td></tr>
+            <tr><td>CPU usagePercent</td><td>17.2%（该次快照）</td><td>7.5%（远端新窗口那次数值）</td></tr>
+            <tr><td>Argus 历史状态</td><td>已有历史记录与指标（memUsed、cpu、cpuPeak 等）</td><td>刚安装，<code>history.from</code> 为安装当晚；初期只积累出数分钟历史</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tbl-caption">以上为实测时点读数，两次读数间隔内主机状态会变化，不代表固定可用容量。本机与远端进程环境不同，数字只用来说明探测可达性。</p>
+
+      <h3>任务实测基线（编译与真实测试运行）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>命令</th><th>场景</th><th>耗时</th><th>进程峰值 / 最小空闲</th><th>target 占用</th><th>退出码</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>cargo check --tests --locked -j 6</code></td>
+              <td>空 target 起跑（远端临时工作树）</td>
+              <td class="num-cell">37.5 s</td>
+              <td class="num-cell">峰值 ≈1.63 GB<br>主机最小空闲 10.01 GiB</td>
+              <td class="num-cell">883 MB</td>
+              <td class="num-cell">0</td>
+            </tr>
+            <tr>
+              <td><code>cargo test --no-run --locked -j 6</code></td>
+              <td>接续上一 target；只编译测试二进制</td>
+              <td class="num-cell">58.1 s<br>（cargo Finished 57.93 s）</td>
+              <td class="num-cell">峰值 4.11 GB（≈3.83 GiB）<br>主机最小空闲 7.03 GiB（起始 11.51 GiB）</td>
+              <td class="num-cell">4,396.3 MB</td>
+              <td class="num-cell">0</td>
+            </tr>
+            <tr>
+              <td><code>cargo test --locked -j 6</code><br>（<code>dispatch --execute --require-config</code>）</td>
+              <td>真实运行；远端由 <code>config.example.toml</code> 自建测试配置（记录 sha256，不提交）</td>
+              <td class="num-cell">58.7 s</td>
+              <td class="num-cell">峰值 5,865.8 MiB（≈5.73 GiB）<br>主机最小空闲 6,988.5 MiB（起始 11,212.1 MiB）</td>
+              <td class="num-cell">3,693.8 MiB</td>
+              <td class="num-cell">0<br>（7 个测试通过）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="tbl-caption">在远端 Windows 主机临时工作树中，以 <code>--locked -j 6</code> 实测。前两行是编译基线；第三行由实现后的原生脚本在预检自建测试配置后真实运行，成功后写入仓外校准（<code>estimatePeakMiB=5888</code>）并清理工作树。</p>
+
+      <div class="callout callout--risk">
+        <h4>别把 58.1 秒 / 4.11 GB 当成 <code>cargo test</code> 的峰值</h4>
+        <p>那是 <code>cargo test --no-run</code> 的编译数字。真实 <code>cargo test</code> 还要运行测试、起测试进程并连接服务，实现阶段实测为 <strong>58.7 秒、进程峰值约 5,865.8 MiB、主机最小空闲约 6,988.5 MiB、7 个测试通过</strong>。所以调度默认估算与校准必须按真实运行更新，不能把编译数字直接当运行峰值。</p>
+      </div>
+
+      <div class="callout callout--proof">
+        <h4>按实测推导的初始调度画面</h4>
+        <p>远端实测可用内存约 12 GiB；若某命令的估算峰值为 4.5 GiB，加 3 GiB 预留需要 7.5 GiB，可以启动 1 个重型任务。两个同时跑则需要 4.5 × 2 + 3 = 12 GiB，几乎没有余量且 CPU/磁盘会争用，所以首版每台主机只放 1 个重型任务的限制是有依据的；真实测试运行约 5.7 GiB 峰值也提醒调度必须用校准库按仓库与命令细化，不能用单一编译数字。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>已经实测通过的链路</h3>
+          <ul class="info-list">
+            <li>Orca 配对主机与项目发现；远端临时工作树创建、脚本执行、退出码读取与清理。</li>
+            <li>本地分支推送 → Gitea → 远端 <code>git fetch</code> → <code>worktree create</code> 的完整路径。</li>
+            <li>Argus 本机 MCP、远端 <code>argus.exe --mcp</code> stdio 探测；远端新建 Claude 窗口内 Argus 也可用。</li>
+            <li>独立 <code>orca agent launch</code>、<code>orchestration send --body-file</code> 与显式 <code>reply</code> 回执闭环（手工验证）；远端文件重定向 stdio 方案解决 Parse error 问题。</li>
+            <li>实现阶段：Skill、原生脚本与离线测试套件落盘；<code>route</code>、<code>guard</code>、<code>preflight</code>、<code>dispatch</code> plan、<code>handoff</code> plan、<code>batch</code> plan、<code>sessions</code>、<code>calibration</code> 通过测试；<code>dispatch --execute --require-config</code> 在远端跑通真实 <code>cargo test</code>（58.7 s / 5,865.8 MiB / 7 个测试 / exit 0）并写回校准、清理工作树。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>仍待实测或人工配置</h3>
+          <ul class="info-list">
+            <li>真实批量编排（<code>batch --execute</code> 的 Orca Run / Task / Worker）端到端未自动跑；调用与计划已实现并有离线 mock 测试。</li>
+            <li>真实 <code>handoff</code> 脚本自动回执闭环在实机推送后遇到 Gitea 短暂不可达，未完成脚本化重跑；手工 <code>send</code>/<code>check</code>/<code>reply</code> 协议已实测，退出 6 处理已实现。</li>
+            <li>pre-push hook 与 Gitea 服务端保护需你确认配置；macOS / Linux 本期不支持；真实敏感依赖文件由你补全。</li>
+            <li>残留的验证分支/工作树清理以 Git 护栏为前提，网络恢复后核对。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="delivery">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">10</span>
+        <div>
+          <h2>交付结构、排期与验收</h2>
+          <p>按仓库既有约定交付一个 Skill：中文内容、触发式 description、原生 PowerShell / cmd 脚本、无 Python/Node 依赖，同时更新 README、CHANGELOG 与插件版本。第一期只做 Windows；Mac 适配不占本期工期。</p>
+        </div>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>落盘结构</h3>
+          <div class="code-panel">skills/yang-multi-host-collab/
+├─ SKILL.md                      <span class="c"># 模式入口、确认闸门、回执规则</span>
+├─ references/                   <span class="c"># 路由预检、调度、Handoff、批量编排、Git 护栏、实测事实</span>
+├─ scripts/
+│  ├─ multi_host.ps1 / .cmd      <span class="c"># Windows PowerShell 5.1 实现与薄包装</span>
+│  └─ multi_host.{core,mac,linux}.sh  <span class="c"># 本期 platform_unsupported 占位</span>
+└─ evals/                        <span class="c"># 8 条行为评测 + 20 条触发边界；未实测前不写通过率</span></div>
+          <p class="note">状态与校准目录在仓外（见第 08 节）；仓库不新增 MCP、常驻服务或 Python/Node 脚本。</p>
+        </div>
+        <div>
+          <h3>同步更新的仓库文件</h3>
+          <ul class="info-list">
+            <li><code>README.md</code>：症状索引新增“多机分发 / 跨机交接 / 资源等待 / master 闸门”等入口。</li>
+            <li><code>CHANGELOG.md</code>：记录新增 Skill 与 Windows 第一期能力。</li>
+            <li><code>.claude-plugin/plugin.json</code> 与 <code>.claude-plugin/marketplace.json</code>：同步提升版本号。</li>
+            <li><code>tests/</code>：原生测试套件覆盖路由、预检阻塞、回执协议、Git 护栏；无真实网络与远端写入。</li>
+            <li>严格校验：<code>validate-skills.* --strict</code>、<code>tests/run.*</code>、gate self-test（Windows 与 CI 三平台兼容，非 Windows 功能用例跳过）。</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>排期：约 9 个有效工作日（Windows only）</h3>
+      <div class="gantt" role="img" aria-label="排期甘特图：M0 0.5 天，M1 2 天，M2 2.5 天，M3 1.5 天，M4 2 天，M5 0.5 到 1 天，合计约 9 个有效工作日。">
+        <div class="gantt-head">
+          <div class="gantt-name"><b>阶段 / 工期</b><span>有效工作日</span></div>
+          <div class="axis">
+            <span>D1</span><span>D2</span><span>D3</span><span>D4</span><span>D5</span><span>D6</span><span>D7</span><span>D8</span><span>D9</span>
+          </div>
+        </div>
+        <div class="gantt-row">
+          <div class="gantt-name"><b>M0 · 方案与骨架</b><span>0.5 d</span></div>
+          <div class="gantt-track"><div class="gantt-bar foundation" style="grid-column:1 / span 1">M0</div></div>
+        </div>
+        <div class="gantt-row">
+          <div class="gantt-name"><b>M1 · 底座</b><span>2 d</span></div>
+          <div class="gantt-track"><div class="gantt-bar foundation" style="grid-column:2 / span 4">M1 · 探测 · 预检 · 护栏</div></div>
+        </div>
+        <div class="gantt-row">
+          <div class="gantt-name"><b>M2 · 能力一 任务分发</b><span>2.5 d</span></div>
+          <div class="gantt-track"><div class="gantt-bar remote" style="grid-column:6 / span 5">M2 · 队列 · 执行 · 校准</div></div>
+        </div>
+        <div class="gantt-row">
+          <div class="gantt-name"><b>M3 · 能力二 Handoff</b><span>1.5 d</span></div>
+          <div class="gantt-track"><div class="gantt-bar local" style="grid-column:11 / span 3">M3 · 单/批量交接</div></div>
+        </div>
+        <div class="gantt-row">
+          <div class="gantt-name"><b>M4 · 能力三 批量编排</b><span>2 d</span></div>
+          <div class="gantt-track"><div class="gantt-bar remote" style="grid-column:14 / span 4">M4 · Run/Task/Worker</div></div>
+        </div>
+        <div class="gantt-row">
+          <div class="gantt-name"><b>M5 · 验收与发布</b><span>0.5–1 d</span></div>
+          <div class="gantt-track"><div class="gantt-bar release" style="grid-column:18 / span 1">M5</div></div>
+        </div>
+        <div class="gantt-legend">
+          <span><i style="background:#46605A"></i>底座与骨架</span>
+          <span><i style="background:#0D746C"></i>分发 / 编排</span>
+          <span><i style="background:#1E5D85"></i>Handoff</span>
+          <span><i style="background:#AE5E13"></i>验收与发布（图中按 0.5 d 画，最长 1 d）</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>阶段</th><th>工期</th><th>交付物</th><th>验收标准</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>M0 · 方案与骨架</td>
+              <td class="num-cell">0.5 d</td>
+              <td>本设计稿确认；Skill 目录、SKILL.md、references 骨架与脚本入口占位；仓外状态目录约定。</td>
+              <td>页面流程与边界经你确认；目录结构与校验器兼容。</td>
+            </tr>
+            <tr>
+              <td>M1 · 底座</td>
+              <td class="num-cell">2 d</td>
+              <td>Orca 主机 / 项目管理发现；Argus 本机与远端探测；环境预检、测试配置自建与敏感依赖阻塞清单；Git 护栏与 pre-push hook 配置说明。</td>
+              <td>能列出两台主机的资源快照与候选排序；缺测试配置可自建并记录来源；缺敏感依赖时任务进入等待补全并能恢复；护栏单测覆盖 master 各动作。</td>
+            </tr>
+            <tr>
+              <td>M2 · 能力一 任务分发</td>
+              <td class="num-cell">2.5 d</td>
+              <td>队列、阈值与主机槽位、远端终端执行、短回执与结果回收、远端日志与清理、仓外校准库。</td>
+              <td>在远端 Windows 主机用自建测试配置或你补全的敏感依赖跑通<strong>真实 cargo test 运行</strong>（不只编译）；成功、失败、资源不足排队、敏感缺失阻塞均有记录；实测值写回校准库。</td>
+            </tr>
+            <tr>
+              <td>M3 · 能力二 Handoff</td>
+              <td class="num-cell">1.5 d</td>
+              <td>交接分支与 WIP 提交、自包含简报模板、远端 worktree 与独立 Claude 启动、body-file 发送、回执核对与超时复查；批量入口。</td>
+              <td>单任务端到端收到真实 ACK 才标记完成；不写回执命令时能识别超时并提示；批量入口能按多个会话生成并逐个完成握手。</td>
+            </tr>
+            <tr>
+              <td>M4 · 能力三 批量编排</td>
+              <td class="num-cell">2 d</td>
+              <td>子任务拆解、依赖图与文件重叠检查、Run / Task / Worker 编排、汇总审阅、冲突升级与取消；关机场景明确拒用并引导到 Handoff。</td>
+              <td>用脱敏虚构任务表验证依赖顺序、重叠任务不并行、远端 worker 状态汇总、取消与失败可追踪；master / 部署保持确认闸门。</td>
+            </tr>
+            <tr>
+              <td>M5 · 验收与发布</td>
+              <td class="num-cell">0.5–1 d</td>
+              <td>Windows 全链路验收、README 症状索引、CHANGELOG、plugin / marketplace 版本；CI 与严格校验通过。</td>
+              <td>严格校验与原生测试通过；远端全链路只留脱敏夹具；发布说明准确标明 Windows-only 与未验证范围。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout callout--proof">
+        <h4>验证数据与夹具原则</h4>
+        <p>本设计稿不包含真实账号、主机地址、路径账号、业务链接或凭据。后续 <code>evals/</code> 与测试夹具只使用虚构仓库 / 任务表；没有运行过模型评估前不写通过率或分数。真实测试运行与批量编排都需要实际跑通后才写入实测记录。</p>
+      </div>
+    </section>
+
+    <div class="final-board">
+      <div>
+        <h2>需要你确认的两件事</h2>
+        <p>这份页面只描述流程与边界，尚未编写 Skill、脚本或修改仓库其他文件。</p>
+        <ul>
+          <li>上面各条流程、闸门与阻塞处理，是否与你的预期一致？</li>
+          <li>确认后，是否按排期从 <strong>M0（方案落盘与骨架）</strong> 开始实现？</li>
+        </ul>
+      </div>
+      <div>
+        <h2>本期明确不做</h2>
+        <ul>
+          <li>macOS / Linux 远端适配（保留占位入口，后续单独立项）。</li>
+          <li>自动复制、生成或记录真实敏感依赖。</li>
+          <li>自动 push master、自动部署/发布，或对 master 的 force / reset / delete。</li>
+          <li>新建独立 MCP 服务或常驻调度服务。</li>
+        </ul>
+      </div>
+    </div>
+    <footer class="footer-note">
+      <span>yang-skill · 多机协同设计稿 v0.1 · 2026-12-27 · 待确认</span>
+      <span>本页自包含，可离线打开；所有命令与路径均为占位或通用写法</span>
+    </footer>
+  </main>
+</div>
+<script>
+(function(){
+  const panels = Array.from(document.querySelectorAll('.diagram-panel'));
+  let activePanel = null;
+
+  function closeZoom(panel){
+    if(!panel) return;
+    panel.classList.remove('is-zoomed');
+    document.body.classList.remove('zoom-open');
+    const btn = panel.querySelector('.zoom-btn');
+    if(btn){
+      btn.setAttribute('aria-expanded','false');
+      btn.textContent = '放大查看';
+    }
+    if(activePanel === panel) activePanel = null;
+  }
+
+  panels.forEach(function(panel){
+    const btn = panel.querySelector('.zoom-btn');
+    if(!btn) return;
+    btn.setAttribute('aria-expanded','false');
+    btn.addEventListener('click', function(){
+      const isOpen = panel.classList.contains('is-zoomed');
+      if(isOpen){
+        closeZoom(panel);
+        btn.focus();
+      } else {
+        if(activePanel) closeZoom(activePanel);
+        panel.classList.add('is-zoomed');
+        document.body.classList.add('zoom-open');
+        activePanel = panel;
+        btn.setAttribute('aria-expanded','true');
+        btn.textContent = '收起';
+        btn.focus();
+      }
+    });
+  });
+
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape' && activePanel){
+      const panel = activePanel;
+      closeZoom(panel);
+      const btn = panel.querySelector('.zoom-btn');
+      if(btn) btn.focus();
+    }
+  });
+
+  // Active section in left rail
+  const links = Array.from(document.querySelectorAll('.nav-link'));
+  const targets = links.map(function(l){ return document.querySelector(l.getAttribute('href')); }).filter(Boolean);
+  if('IntersectionObserver' in window && targets.length){
+    const visible = new Map();
+    const observer = new IntersectionObserver(function(entries){
+      entries.forEach(function(entry){ visible.set(entry.target.id, entry.isIntersecting ? entry.intersectionRatio : 0); });
+      let current = null, best = 0;
+      visible.forEach(function(ratio, id){ if(ratio > best){ best = ratio; current = id; } });
+      if(current){
+        links.forEach(function(l){
+          const on = l.getAttribute('href') === '#' + current;
+          l.classList.toggle('is-active', on);
+          if(on) l.setAttribute('aria-current','location'); else l.removeAttribute('aria-current');
+        });
+      }
+    }, { rootMargin:'-10% 0px -70% 0px', threshold:[0, .15, .35, .6] });
+    targets.forEach(function(t){ observer.observe(t); });
+  }
+})();
+</script>
+</body>
+</html>

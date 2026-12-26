@@ -54,6 +54,7 @@ jobs:
             'skills/yang-change-notification/scripts/render_card.ps1',
             'skills/yang-change-notification/scripts/notify_state.ps1',
             'skills/yang-change-notification/scripts/deploy_notify_hook.ps1',
+            'skills/yang-multi-host-collab/scripts/multi_host.ps1',
             'skills/yang-system-architecture/scripts/gate_checks.ps1',
             'skills/yang-system-architecture/scripts/skill_feedback.ps1'
           )

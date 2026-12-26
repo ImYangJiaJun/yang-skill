@@ -36,7 +36,7 @@ Options:
   --variant V   Run one variant (ps1, cmd, core, mac, linux); repeatable.
                 Defaults depend on the detected platform.
   --suite S     Run one suite from tests/suites/<S>.sh; repeatable.
-                Defaults: change_notification validator gate_checks skill_feedback
+                Defaults: change_notification validator gate_checks skill_feedback multi_host
   -h, --help    Show this help.
 EOF
 }
@@ -48,7 +48,7 @@ case "$PLATFORM" in
     linux) DEFAULT_VARIANTS="linux core" ;;
     *) DEFAULT_VARIANTS="core" ;;
 esac
-DEFAULT_SUITES="change_notification validator gate_checks skill_feedback"
+DEFAULT_SUITES="change_notification validator gate_checks skill_feedback multi_host"
 
 VARIANTS=""
 SUITES=""
