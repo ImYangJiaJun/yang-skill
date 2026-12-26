@@ -2,6 +2,14 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.5.1] - 2026-12-26
+
+### Fixed
+
+- `yang-business-clarification` 飞书问卷分享：明确同组织同事默认使用 `--access-scope tenant`、`--require-login=true`、`--allow-anonymous=false`（无需加入 Base 协作者即可填写）；`invite` 仅对已获邀或已加入协作者的人生效，普通同事会提示无权限填写；`anyone` 只在明确获准向组织外开放时使用。补充“组织内登录不等于仅本人可访问”、仅本人要求时的停止条件，以及不得为填写权限擅自添加 Base 协作者或改表权限。
+- `yang-business-clarification` 填写链接核验：`+url-resolve` 不支持 `/share/base/<share_token>` 链接（报 `This URL is not a supported Base URL pattern.`），改为直接取 `share_url` 最后一段路径作为 `share_token` 调用 `+form-detail --share-token`；补充同事反馈无权限填写时的只读核查与更正顺序。
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：插件版本提升至 `1.5.1`。
+
 ## [1.5.0] - 2026-12-24
 
 ### Changed

@@ -38,17 +38,21 @@ lark-cli base +view-get-visible-fields --base-token "$base_token" --table-id "$t
 
 ## 3. 分享：最后才开启
 
-- 现有链接只核验，不重复开启。新分享须单独获准。保持分享关闭，按 `+form-share-update` 当前帮助依次配置获准的访问范围、要求登录、禁止匿名。**每次只改一个字段**，布尔值显式传 `true` 或 `false`；每次用 `+form-share-get` 读回，确认配置生效且仍关闭，再进行下一项。
-- 组织内登录不等于仅本人可访问。即便选了邀请模式，也要核实实际获准填写、查看答卷的人和底层协作者。无法验证个人隔离、平台要求先公开才能收紧或设置不生效时，停下，不开分享、不发链接，不放宽要求。
-- 仅当以上检查全部满足且本轮获准开启时，才执行 `lark-cli base +form-share-update "${form[@]}" --enabled=true`。立即回读实际范围与链接；不符则停止投递，报告已开放的范围，获准关闭时立即关闭并复核。
+- 现有链接只核验，不重复开启。新分享须单独获准。保持分享关闭，按 `+form-share-update` 当前帮助依次配置访问范围、要求登录、禁止匿名。**每次只改一个字段**，布尔值显式传 `true` 或 `false`；每次用 `+form-share-get` 读回，确认配置生效且仍关闭，再进行下一项。
+- 给同组织业务同事填写时，用 `--access-scope tenant`、`--require-login=true`、`--allow-anonymous=false`：同事无需加入 Base 协作者即可用组织身份登录填写。不要用 `invite`：它仅对已获邀或已加入协作者的人生效，普通同事打开会提示无权限填写；仅当逐个核实收件人已是 Base 协作者时使用。`anyone` 只在发起人明确同意向组织外开放时使用，仍须登录、禁匿名。
+- 上述范围是“组织内获得链接且登录可填”，不等于仅本人可访问。按人私聊单独发送、不在群内投放链接，卡片保留“请仅本人填写、勿转发”。发起人明确要求仅本人可访问时，先停下说明分享设置无法按链接限定单一填写人，请其选择可接受的范围；不要擅自改用 `invite` 或放宽到 `anyone`。也不要为填写权限添加 Base 协作者或改动表权限，那会扩大查看答卷和底表的范围。
+- 仅当以上检查全部满足且本轮获准开启时，才执行 `lark-cli base +form-share-update "${form[@]}" --enabled=true`。立即回读 `access_scope`、`enabled`、`settings.require_login`、`settings.allow_anonymous` 与非空 `share_url`；不符则停止投递，报告已开放的范围，获准关闭时立即关闭并复核。
 
 ```bash
 lark-cli base +form-share-get "${form[@]}"
-lark-cli base +url-resolve --url "$share_url" --as user
-lark-cli base +form-detail --share-token "$share_token" --format pretty
+# share_url 形如 https://<租户域名>/share/base/<share_token>；+url-resolve 不支持该链接（报 This URL is not a supported Base URL pattern.）
+share_token="${share_url##*/}"
+lark-cli base +form-detail --share-token "$share_token" --format pretty --as user
 ```
 
-从本卷管理端读取原始 HTTPS 填写链接，按获准租户的确切域名核对，不手拼、不用短链或转发链接。解析可能只返回 `share_token`，不要猜内部 ID。用该令牌读填写端详情，与管理端的链接、可用资源标识、题干、类型、选项、必答及显隐逐项比对。无法确认属于本卷就不发。核验后记录 `scope` 与 `share_url`，变更后重验。**不调用 `+form-submit` 试填。**
+从本卷管理端读取原始 HTTPS 填写链接，按获准租户的确切域名核对，不手拼、不用短链或转发链接。直接取 `share_url` 最后一段路径作为 `share_token`，不要猜内部 ID。用该令牌读填写端详情，与管理端的链接、可用资源标识、题干、类型、选项、必答及显隐逐项比对。无法确认属于本卷就不发。核验后把实际 `scope` 与 `share_url` 记入批次清单，变更后重验。**不调用 `+form-submit` 试填。**
+
+同事反馈打开后无权限填写时，先只读 `+form-share-get` 核对 `enabled`、`access_scope`、`settings` 与 `share_url`：常见为分享未启用、仍为 `invite`（同事不在受邀或协作范围）、发出的链接不是当前填写链接，或对方未用本组织身份登录。只在获准修改分享时逐字段更正并回读；`tenant` 下无需添加 Base 协作者。链接未变时请对方重新打开，不重发卡片或更换幂等键。
 
 ## 4. 卡片与投递
 
