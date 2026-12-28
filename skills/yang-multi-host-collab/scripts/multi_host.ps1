@@ -132,6 +132,8 @@ function Get-MhConfig {
         handoff_ack_timeout_sec = 120
         handoff_ready_timeout_sec = 90
         handoff_require_config = $false
+        cleanup_idle_min = 30
+        cleanup_auto = $true
     }
     $path = Join-Path (Get-MhHomeDir) 'config.json'
     if (Test-Path -LiteralPath $path) {
@@ -2272,6 +2274,7 @@ function Invoke-MhDispatchTaskExecution {
         cleanup = $null
         calibration = $null
         error = $null
+        stateFile = $null
     }
     $branchInfo = Resolve-MhRemoteSourceBranch -RepoPath $Meta.repoPath -Branch $Meta.branch -Confirmed:($Opts.ContainsKey('confirm')) -Cfg $Cfg
     $result.branch = $branchInfo.branch
@@ -2279,12 +2282,37 @@ function Invoke-MhDispatchTaskExecution {
     $wt = New-MhRemoteWorktree -HostInfo $hostInfo -Project $project -Branch ([string]$branchInfo.branch) -Name $wtName -Cfg $Cfg
     $result.worktreePath = $wt.path
     $result.remoteBranch = $wt.branch
+    $record = [ordered]@{
+        version = 1
+        taskId = [string]$Meta.taskId
+        command = [string]$Meta.command
+        projectId = [string]$project.projectId
+        projectPath = [string](Get-MhProp $project 'path' '')
+        branch = [string]$branchInfo.branch
+        host = [string]$hostInfo['name']
+        hostId = [string]$hostInfo['id']
+        envName = [string]$hostInfo['envName']
+        worktreeName = $wtName
+        worktreePath = [string]$wt.path
+        worktreeBranch = [string]$wt.branch
+        status = 'created'
+        keepRequested = $false
+        createdAt = (Get-Date).ToString('o')
+        updatedAt = (Get-Date).ToString('o')
+        cleanup = $null
+    }
+    $recordPath = Save-MhDispatchRecord -Path $null -Record $record
+    $result.stateFile = $recordPath
     $pre = Invoke-MhPreflight -HostInfo $hostInfo -Path ([string]$wt.path) -RequireConfig ([bool]$Meta.requireConfig) -RequireFiles @($Meta.requireFiles) -TaskId $Meta.taskId -Purpose ([string]$TaskDef.purpose)
     $result.preflight = $pre
     if ($null -eq $pre -or -not (Get-MhProp $pre 'ok' $false)) {
         $result.status = 'blocked'
         $result['blocked'] = @(Get-MhArray (Get-MhProp $pre 'blocked' @()))
         $result['blockedReason'] = 'preflight_blocked'
+        $record.status = 'blocked'
+        $record['blockedReason'] = 'preflight_blocked'
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
         return $result
     }
     $timeoutSec = [int]$Meta.timeoutSec
@@ -2339,10 +2367,19 @@ function Invoke-MhDispatchTaskExecution {
         } else {
             $result.cleanup = [ordered]@{ attempted = $false; reason = 'keep-worktree' }
         }
+        $record.status = 'done'
+        $record.keepRequested = [bool]$keep
+        $record.cleanup = $result.cleanup
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
     } else {
         $result.status = 'failed'
         $result['error'] = [ordered]@{ code = 2; message = ('remote command failed (exit ' + $exitCode + ')') }
         $result['cleanup'] = [ordered]@{ attempted = $false; reason = 'failed_worktree_retained'; worktreePath = $wt.path }
+        $record.status = 'failed'
+        $record.cleanup = $result.cleanup
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
     }
     return $result
 }
@@ -2789,6 +2826,7 @@ function Invoke-MhHandoffOne {
         status = 'worktree_created'
         targetHost = [string]$target.name
         targetId = [string]$target.id
+        targetEnv = [string]$target.envName
         projectId = [string]$targetProject.projectId
         branch = [string]$br.branch
         commit = [string]$br.commit
@@ -3423,7 +3461,12 @@ function Invoke-MhBatchCommand {
         $slots = [Math]::Max(0, $maxWorkers - $activeCount)
         $toLaunch = @($launchable | Select-Object -First $slots)
         foreach ($t in $toLaunch) {
-            $wargs = @('orchestration', 'worker-start', '--task', [string]$t.orcaTaskId, '--run', $runId, '--worktree', 'new-top-level', '--repo', [string]$t.repoSelector, '--agent', [string]$t.agent)
+            $wName = [string](Get-MhProp $t 'worktreeName' '')
+            if ([string]::IsNullOrWhiteSpace($wName)) {
+                $wName = 'mh-batch-' + (ConvertTo-MhSlug ([string]$t.id) 16) + '-' + (Get-MhShortHash ([string]$runId + ':' + [string]$t.id)).Substring(0, 6)
+                Set-MhObjectProperty -Object $t -Name 'worktreeName' -Value $wName
+            }
+            $wargs = @('orchestration', 'worker-start', '--task', [string]$t.orcaTaskId, '--run', $runId, '--worktree', 'new-top-level', '--repo', [string]$t.repoSelector, '--agent', [string]$t.agent, '--name', $wName)
             if (-not [string]::IsNullOrWhiteSpace([string]$t.targetEnv)) { $wargs += @('--on', [string]$t.targetEnv) }
             if (-not [string]::IsNullOrWhiteSpace([string]$t.baseBranch)) { $wargs += @('--base-branch', [string]$t.baseBranch) }
             if (-not [string]::IsNullOrWhiteSpace([string]$t.model)) { $wargs += @('--model', [string]$t.model) }
@@ -3436,9 +3479,10 @@ function Invoke-MhBatchCommand {
                     $t.status = 'launch_failed'
                 } else {
                     $did = [string](Get-MhOrcaResultId -Raw $wr.Raw -Kind 'worker')
-                    $t.dispatchId = $did
+                    Set-MhObjectProperty -Object $t -Name 'dispatchId' -Value $did
+                    Set-MhObjectProperty -Object $t -Name 'launchedAt' -Value ((Get-Date).ToString('o'))
                     $t.status = 'dispatched'
-                    [void]$launchedThisCall.Add([ordered]@{ taskId = [string]$t.id; orcaTaskId = [string]$t.orcaTaskId; dispatchId = $did; host = [string]$t.target })
+                    [void]$launchedThisCall.Add([ordered]@{ taskId = [string]$t.id; orcaTaskId = [string]$t.orcaTaskId; dispatchId = $did; host = [string]$t.target; worktreeName = $wName })
                 }
             } catch {
                 $t.launchError = $_.Exception.Message
@@ -3540,11 +3584,748 @@ function Invoke-MhCalibrationCommand {
 }
 
 # ---------------------------------------------------------------------------
+# Cleanup: only resources recorded by this skill can be considered
+# ---------------------------------------------------------------------------
+
+function Set-MhObjectProperty {
+    param($Object, [string]$Name, $Value)
+    if ($null -eq $Object) { return }
+    if ($Object -is [System.Collections.IDictionary]) { $Object[$Name] = $Value }
+    else { $Object | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force }
+}
+
+function New-MhDispatchRecordPath {
+    param([string]$TaskId)
+    $dir = Ensure-MhDir (Join-Path (Get-MhHomeDir) 'dispatch\records')
+    $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6)
+    return (Join-Path $dir ((ConvertTo-MhSlug $TaskId 30) + '-' + $stamp + '.json'))
+}
+
+function Save-MhDispatchRecord {
+    param([string]$Path, $Record)
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        $Path = New-MhDispatchRecordPath -TaskId ([string](Get-MhProp $Record 'taskId' 'task'))
+    }
+    Write-MhJsonFile -Path $Path -Object $Record
+    return $Path
+}
+
+function ConvertTo-MhTimestamp {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetimeoffset]) { return $Value.ToUniversalTime() }
+    if ($Value -is [datetime]) { return ([datetimeoffset]$Value).ToUniversalTime() }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal]) {
+        try {
+            $ms = [double]$Value
+            if ($ms -gt 100000000000) { return [datetimeoffset]::FromUnixTimeMilliseconds([long]$ms).ToUniversalTime() }
+        } catch { }
+        return $null
+    }
+    $s = ([string]$Value).Trim()
+    if ($s.Length -eq 0) { return $null }
+    $num = 0.0
+    if ([double]::TryParse($s, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$num)) {
+        if ($num -gt 100000000000) {
+            try { return [datetimeoffset]::FromUnixTimeMilliseconds([long]$num).ToUniversalTime() } catch { }
+        }
+    }
+    $dto = [datetimeoffset]::MinValue
+    if ([datetimeoffset]::TryParse($s, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$dto)) {
+        return $dto.ToUniversalTime()
+    }
+    return $null
+}
+
+function Get-MhLatestTimestamp {
+    param($Values)
+    $best = $null
+    foreach ($v in @($Values)) {
+        $ts = ConvertTo-MhTimestamp $v
+        if ($null -ne $ts -and ($null -eq $best -or $ts -gt $best)) { $best = $ts }
+    }
+    if ($null -eq $best) { return $null }
+    return $best
+}
+
+function ConvertTo-MhNormalizedPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    $p = $Path.Trim() -replace '\\', '/'
+    while ($p.Length -gt 1 -and $p.EndsWith('/')) { $p = $p.Substring(0, $p.Length - 1) }
+    return $p
+}
+
+function Test-MhCleanupAlreadyRecorded {
+    param($Cleanup)
+    if ($null -eq $Cleanup) { return $false }
+    $st = [string](Get-MhProp $Cleanup 'status' '')
+    if ($st -eq 'cleaned' -or $st -eq 'already_absent') { return $true }
+    if ((Get-MhProp $Cleanup 'removed' $false) -eq $true) { return $true }
+    return $false
+}
+
+function Get-MhCleanupOrcaList {
+    param($HostInfo, [string[]]$ArgsPrefix, [string]$ResultKey)
+    $args = @($ArgsPrefix)
+    $envName = [string]$HostInfo['envName']
+    if (-not [string]::IsNullOrWhiteSpace($envName)) { $args += @('--environment', $envName) }
+    $args += '--json'
+    try {
+        $r = Invoke-MhOrcaJson -Arguments $args -TimeoutMs 60000
+        if (-not $r.Ok) {
+            return [ordered]@{ ok = $false; items = @(); error = [string](Get-MhProp (Get-MhProp $r.Raw 'error') 'message' 'orca returned ok=false') }
+        }
+        $result = Get-MhProp $r.Raw 'result' $null
+        $raw = Get-MhProp $result $ResultKey $null
+        if ($null -eq $raw -and $null -ne $result) {
+            foreach ($k in @('items', 'rows')) {
+                $cand = Get-MhProp $result $k $null
+                if ($null -ne $cand) { $raw = $cand; break }
+            }
+            if ($null -eq $raw -and $result -is [System.Array]) { $raw = $result }
+        }
+        return [ordered]@{ ok = $true; items = @(Get-MhArray $raw); error = $null }
+    } catch {
+        return [ordered]@{ ok = $false; items = @(); error = $_.Exception.Message }
+    }
+}
+
+function Get-MhCleanupHostData {
+    param($HostInfo, [hashtable]$Cache)
+    $envName = [string]$HostInfo['envName']
+    $key = if ([string]::IsNullOrWhiteSpace($envName)) { 'local' } else { 'env:' + $envName }
+    $cacheKey = 'host:' + $key
+    if ($Cache.ContainsKey($cacheKey)) { return $Cache[$cacheKey] }
+    $w = Get-MhCleanupOrcaList -HostInfo $HostInfo -ArgsPrefix @('worktree', 'list') -ResultKey 'worktrees'
+    $t = Get-MhCleanupOrcaList -HostInfo $HostInfo -ArgsPrefix @('terminal', 'list') -ResultKey 'terminals'
+    $a = Get-MhCleanupOrcaList -HostInfo $HostInfo -ArgsPrefix @('agent', 'list') -ResultKey 'agents'
+    $data = [ordered]@{
+        host = [string]$HostInfo['name']
+        envName = $envName
+        worktreeOk = [bool]$w.ok; worktrees = @($w.items); worktreeError = $w.error
+        terminalOk = [bool]$t.ok; terminals = @($t.items); terminalError = $t.error
+        agentOk = [bool]$a.ok; agents = @($a.items); agentError = $a.error
+    }
+    $Cache[$cacheKey] = $data
+    return $data
+}
+
+function Get-MhCleanupTerminalList {
+    param($HostInfo)
+    return (Get-MhCleanupOrcaList -HostInfo $HostInfo -ArgsPrefix @('terminal', 'list') -ResultKey 'terminals')
+}
+
+function Get-MhCleanupWorkerState {
+    param([string]$DispatchId, [hashtable]$Cache)
+    if ([string]::IsNullOrWhiteSpace($DispatchId)) { return '' }
+    if (-not $Cache.ContainsKey('worker-map')) {
+        $map = @{}
+        try {
+            $r = Invoke-MhOrcaJson -Arguments @('orchestration', 'worker-list', '--include-remote', '--limit', '100', '--json') -TimeoutMs 60000
+            if ($r.Ok) {
+                $result = Get-MhProp $r.Raw 'result' $null
+                $rawRows = Get-MhProp $result 'workers' $null
+                if ($null -eq $rawRows) { $rawRows = Get-MhProp $result 'rows' @() }
+                foreach ($row in @(Get-MhArray $rawRows)) {
+                    $did = [string](Get-MhProp $row 'dispatchId' '')
+                    if ([string]::IsNullOrWhiteSpace($did)) { continue }
+                    $map[$did.ToLowerInvariant()] = [string](Get-MhProp $row 'state' (Get-MhProp $row 'status' ''))
+                }
+            }
+        } catch { }
+        $Cache['worker-map'] = $map
+    }
+    $map = $Cache['worker-map']
+    $k = $DispatchId.ToLowerInvariant()
+    if ($map.ContainsKey($k) -and -not [string]::IsNullOrWhiteSpace([string]$map[$k])) { return [string]$map[$k] }
+    try {
+        $r = Invoke-MhOrcaJson -Arguments @('orchestration', 'worker-show', '--dispatch', $DispatchId, '--json') -TimeoutMs 60000
+        if ($r.Ok) {
+            $result = Get-MhProp $r.Raw 'result' $null
+            $st = [string](Get-MhProp $result 'state' (Get-MhProp $result 'status' ''))
+            if (-not [string]::IsNullOrWhiteSpace($st)) { return $st }
+        }
+    } catch { }
+    return ''
+}
+
+function Invoke-MhCleanupWorkerRelease {
+    param([string]$DispatchId)
+    $out = [ordered]@{ ok = $false; outcome = 'unknown'; error = $null }
+    try {
+        $r = Invoke-MhOrcaJson -Arguments @('orchestration', 'worker-release', '--dispatch', $DispatchId, '--json') -TimeoutMs 60000
+        if ($r.Ok) {
+            $out.ok = $true
+            $text = ($r.Raw | ConvertTo-Json -Depth 10 -Compress)
+            foreach ($tok in @('already_released', 'release_pending', 'release_unknown', 'retained', 'released')) {
+                if ($text -match ('"' + $tok + '"')) { $out.outcome = $tok; break }
+            }
+        } else {
+            $out.error = [string](Get-MhProp (Get-MhProp $r.Raw 'error') 'message' 'orca orchestration worker-release returned ok=false')
+        }
+    } catch { $out.error = $_.Exception.Message }
+    return $out
+}
+
+function Test-MhCleanupTerminalLive {
+    param($Terminal)
+    $v = ([string](Get-MhProp $Terminal 'verdict' '')).Trim().ToLowerInvariant()
+    if ($v -eq 'exited') { return $false }
+    if ($v -eq 'live') { return $true }
+    if ($v -eq '') {
+        if (ConvertTo-MhBool (Get-MhProp $Terminal 'connected' $false) $false) { return $true }
+        if (ConvertTo-MhBool (Get-MhProp $Terminal 'writable' $false) $false) { return $true }
+    }
+    return $true
+}
+
+function Test-MhAgentMatchesResource {
+    param($Agent, [string]$WorktreePath, [string]$WorktreeId, [string]$TermHandle, $Terminal)
+    $pathNorm = ConvertTo-MhNormalizedPath $WorktreePath
+    if (-not [string]::IsNullOrWhiteSpace($pathNorm)) {
+        $ws = ConvertTo-MhNormalizedPath ([string](Get-MhProp $Agent 'workspace' ''))
+        if ($ws -and $ws -eq $pathNorm) { return $true }
+    }
+    $wid = [string](Get-MhProp $Agent 'worktreeId' '')
+    if (-not [string]::IsNullOrWhiteSpace($WorktreeId) -and $wid -eq $WorktreeId) { return $true }
+    if (-not [string]::IsNullOrWhiteSpace($wid)) {
+        $idx = $wid.IndexOf('::')
+        if ($idx -ge 0 -and $pathNorm) {
+            $widPath = ConvertTo-MhNormalizedPath ($wid.Substring($idx + 2))
+            if ($widPath -eq $pathNorm) { return $true }
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($TermHandle)) {
+        $ath = [string](Get-MhProp $Agent 'terminalHandle' '')
+        if ($ath -and [string]::Equals($ath, $TermHandle, [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    if ($null -ne $Terminal) {
+        $paneKey = [string](Get-MhProp $Agent 'paneKey' '')
+        $tabId = [string](Get-MhProp $Terminal 'tabId' '')
+        $leafId = [string](Get-MhProp $Terminal 'leafId' '')
+        if ($paneKey -and $tabId -and $leafId -and $paneKey -eq ($tabId + ':' + $leafId)) { return $true }
+    }
+    return $false
+}
+
+function New-MhGitStatusBody {
+    $body = @'
+$path = [string]$MH_INPUT.path
+if (-not (Test-Path -LiteralPath $path -PathType Container)) { throw "worktree path not found: $path" }
+Set-Location -LiteralPath $path
+$out = (& git status --porcelain=v1 --untracked-files=all 2>&1 | Out-String)
+$code = $LASTEXITCODE
+$s = [string]$out
+if ($s.Length -gt 4000) { $s = $s.Substring(0, 4000) }
+Send-MhOut ([ordered]@{ ok = ($code -eq 0); exitCode = $code; dirty = ($code -eq 0 -and -not [string]::IsNullOrWhiteSpace($s)); statusText = $s })
+'@
+    return $body
+}
+
+function Get-MhCleanupWorktreeDirtyState {
+    param($HostInfo, [string]$WorktreePath)
+    if ([string]::IsNullOrWhiteSpace([string]$HostInfo['envName'])) {
+        $r = Invoke-MhGit -RepoPath $WorktreePath -Arguments @('status', '--porcelain=v1', '--untracked-files=all') -TimeoutMs 30000
+        if ($r.ExitCode -ne 0) { return [ordered]@{ ok = $false; dirty = $null; statusText = ''; error = ([string]$r.StdErr).Trim() } }
+        $txt = ([string]$r.StdOut).Trim()
+        return [ordered]@{ ok = $true; dirty = ($txt.Length -gt 0); statusText = $txt; error = $null }
+    }
+    try {
+        $payload = ConvertTo-MhPayloadEnvelope -Body (New-MhGitStatusBody) -InputObject @{ path = $WorktreePath }
+        $res = Invoke-MhHostPayload -HostInfo $HostInfo -WorktreePath $WorktreePath -PayloadScript $payload -TimeoutSec 60 -Title 'mh-cleanup-status'
+        if ($null -eq $res) { return [ordered]@{ ok = $false; dirty = $null; statusText = ''; error = 'no status response' } }
+        if (Get-MhProp $res 'fatal' $false) {
+            return [ordered]@{ ok = $false; dirty = $null; statusText = ''; error = [string](Get-MhProp (Get-MhProp $res 'error') 'message' 'status payload failed') }
+        }
+        $ok = [bool](Get-MhProp $res 'ok' $false)
+        $txt = [string](Get-MhProp $res 'statusText' '')
+        $dirty = ConvertTo-MhBool (Get-MhProp $res 'dirty' $false) $false
+        if (-not $ok) { return [ordered]@{ ok = $false; dirty = $null; statusText = $txt; error = $txt } }
+        return [ordered]@{ ok = $true; dirty = $dirty; statusText = $txt; error = $null }
+    } catch {
+        return [ordered]@{ ok = $false; dirty = $null; statusText = ''; error = $_.Exception.Message }
+    }
+}
+
+function Close-MhCleanupTrackedTerminal {
+    param($HostInfo, [string]$Handle, [bool]$UseTab)
+    $args = @('terminal', 'close')
+    $envName = [string]$HostInfo['envName']
+    if (-not [string]::IsNullOrWhiteSpace($envName)) { $args += @('--environment', $envName) }
+    $args += @('--terminal', $Handle)
+    if ($UseTab) { $args += '--tab' }
+    $args += '--json'
+    try {
+        $r = Invoke-MhOrcaJson -Arguments $args -TimeoutMs 60000
+        if ($r.Ok) { return [ordered]@{ ok = $true; error = $null } }
+        return [ordered]@{ ok = $false; error = [string](Get-MhProp (Get-MhProp $r.Raw 'error') 'message' 'orca terminal close returned ok=false') }
+    } catch { return [ordered]@{ ok = $false; error = $_.Exception.Message } }
+}
+
+function Remove-MhCleanupWorktree {
+    param($HostInfo, [string]$WorktreePath)
+    $out = [ordered]@{ attempted = $false; ok = $false; removed = $false; branchDeleted = $false; error = $null }
+    if ([string]::IsNullOrWhiteSpace($WorktreePath)) { $out.error = 'worktree path missing'; return $out }
+    $args = @('worktree', 'rm')
+    $envName = [string]$HostInfo['envName']
+    if (-not [string]::IsNullOrWhiteSpace($envName)) { $args += @('--environment', $envName) }
+    $args += @('--worktree', ('path:' + $WorktreePath), '--json')
+    $out.attempted = $true
+    try {
+        $r = Invoke-MhOrcaJson -Arguments $args -TimeoutMs 120000
+        if ($r.Ok) {
+            $result = Get-MhProp $r.Raw 'result' $r.Raw
+            $out.ok = $true
+            $out.removed = [bool](Get-MhProp $result 'removed' $false)
+            $out.branchDeleted = [bool](Get-MhProp $result 'branchDeleted' (Get-MhProp $result 'branchRemoved' $false))
+        } else {
+            $out.error = [string](Get-MhProp (Get-MhProp $r.Raw 'error') 'message' 'orca worktree rm returned ok=false')
+        }
+    } catch { $out.error = $_.Exception.Message }
+    return $out
+}
+
+function Invoke-MhCleanupResource {
+    param(
+        [string]$Source,
+        [string]$ResourceId,
+        [string]$OwnerId,
+        [string]$OwnerStatus,
+        [string[]]$OwnerSkipReasons = @(),
+        $HostInfo,
+        [string]$WorktreePath = '',
+        [string]$WorktreeName = '',
+        [string]$Branch = '',
+        [string]$TermHandle = '',
+        [string[]]$ActivityValues = @(),
+        [bool]$WorkerMode = $false,
+        [string]$DispatchId = '',
+        [bool]$Execute,
+        [int]$OlderThanMin,
+        [datetimeoffset]$Now,
+        [hashtable]$Cache,
+        [bool]$Auto = $false
+    )
+    $hostName = [string]$HostInfo['name']
+    $envName = [string]$HostInfo['envName']
+    $entry = [ordered]@{
+        resourceId = $ResourceId
+        source = $Source
+        ownerId = $OwnerId
+        ownerStatus = $OwnerStatus
+        host = $hostName
+        hostId = [string]$HostInfo['id']
+        envName = $envName
+        worktreeName = $WorktreeName
+        worktreePath = $WorktreePath
+        branch = $Branch
+        termHandle = $TermHandle
+        status = 'kept'
+        reason = $null
+        reasons = @()
+        terminal = $null
+        worker = $null
+        lastActivityAt = $null
+        idleMinutes = $null
+        checkedAt = $Now.ToString('o')
+    }
+    $reasons = New-Object System.Collections.ArrayList
+    foreach ($r in @($OwnerSkipReasons)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$r)) { [void]$reasons.Add([string]$r) }
+    }
+    if ([string]::IsNullOrWhiteSpace($hostName)) { [void]$reasons.Add('host_unknown') }
+    if ($WorkerMode -and [string]::IsNullOrWhiteSpace($DispatchId)) { [void]$reasons.Add('dispatch_id_missing') }
+    if ([string]::IsNullOrWhiteSpace($WorktreePath) -and [string]::IsNullOrWhiteSpace($WorktreeName)) { [void]$reasons.Add('worktree_untracked') }
+    if ($WorkerMode -and -not [string]::IsNullOrWhiteSpace($DispatchId)) {
+        $entry.worker = [ordered]@{ dispatchId = $DispatchId; state = $null; releaseAttempted = $false; releaseOk = $null; releaseOutcome = $null }
+    }
+    if ($reasons.Count -gt 0) {
+        $entry.reasons = @($reasons.ToArray())
+        $entry.reason = $reasons[0]
+        return @{ Entry = $entry; RecordUpdate = $null }
+    }
+    try {
+        $hostData = Get-MhCleanupHostData -HostInfo $HostInfo -Cache $Cache
+        if (-not $hostData.worktreeOk) { [void]$reasons.Add('worktree_list_unavailable') }
+        if (-not $hostData.terminalOk) { [void]$reasons.Add('terminal_list_unavailable') }
+        if (-not $hostData.agentOk) { [void]$reasons.Add('agent_list_unavailable') }
+
+        $wtEntry = $null
+        $worktreeAmbiguous = $false
+        $effectivePath = ConvertTo-MhNormalizedPath $WorktreePath
+        if ($hostData.worktreeOk) {
+            if (-not [string]::IsNullOrWhiteSpace($WorktreePath)) {
+                foreach ($w in @($hostData.worktrees)) {
+                    if ((ConvertTo-MhNormalizedPath ([string](Get-MhProp $w 'path' ''))) -eq $effectivePath) { $wtEntry = $w; break }
+                }
+            } elseif (-not [string]::IsNullOrWhiteSpace($WorktreeName)) {
+                $matches = New-Object System.Collections.ArrayList
+                foreach ($w in @($hostData.worktrees)) {
+                    $dn = [string](Get-MhProp $w 'displayName' '')
+                    $p = [string](Get-MhProp $w 'path' '')
+                    $leaf = ''
+                    try { $leaf = [System.IO.Path]::GetFileName($p.TrimEnd('/', '\')) } catch { }
+                    if ([string]::Equals($dn, $WorktreeName, [System.StringComparison]::OrdinalIgnoreCase) -or [string]::Equals($leaf, $WorktreeName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        [void]$matches.Add($w)
+                    }
+                }
+                if ($matches.Count -eq 1) { $wtEntry = $matches[0] } elseif ($matches.Count -gt 1) { $worktreeAmbiguous = $true }
+            }
+        }
+        if ($worktreeAmbiguous) { [void]$reasons.Add('worktree_ambiguous') }
+        $wtId = ''
+        if ($null -ne $wtEntry) {
+            $actualPath = [string](Get-MhProp $wtEntry 'path' $WorktreePath)
+            if (-not [string]::IsNullOrWhiteSpace($actualPath)) {
+                $entry.worktreePath = $actualPath
+                $effectivePath = ConvertTo-MhNormalizedPath $actualPath
+            }
+            $wtBranch = [string](Get-MhProp $wtEntry 'branch' '')
+            if (-not [string]::IsNullOrWhiteSpace($wtBranch)) { $entry.branch = $wtBranch }
+            $wtId = [string](Get-MhProp $wtEntry 'id' '')
+            if (ConvertTo-MhBool (Get-MhProp $wtEntry 'isMainWorktree' $false) $false) { [void]$reasons.Add('worktree_main') }
+            if (ConvertTo-MhBool (Get-MhProp $wtEntry 'isPinned' $false) $false) { [void]$reasons.Add('worktree_pinned') }
+        }
+
+        $termEntry = $null
+        if ($hostData.terminalOk -and -not [string]::IsNullOrWhiteSpace($TermHandle)) {
+            foreach ($t in @($hostData.terminals)) {
+                if ([string]::Equals([string](Get-MhProp $t 'handle' ''), $TermHandle, [System.StringComparison]::OrdinalIgnoreCase)) { $termEntry = $t; break }
+            }
+        }
+        if ($null -ne $termEntry) {
+            $v = ([string](Get-MhProp $termEntry 'verdict' '')).Trim().ToLowerInvariant()
+            $tabId = [string](Get-MhProp $termEntry 'tabId' '')
+            $siblings = 0
+            if (-not [string]::IsNullOrWhiteSpace($tabId)) {
+                foreach ($t in @($hostData.terminals)) {
+                    $h = [string](Get-MhProp $t 'handle' '')
+                    if ([string]::Equals($h, $TermHandle, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                    if ([string]::Equals([string](Get-MhProp $t 'tabId' ''), $tabId, [System.StringComparison]::OrdinalIgnoreCase)) { $siblings++ }
+                }
+            }
+            $entry.terminal = [ordered]@{
+                handle = $TermHandle; present = $true; verdict = $v; tabId = $tabId
+                leafId = [string](Get-MhProp $termEntry 'leafId' '')
+                closeMode = $(if ($siblings -eq 0) { 'tab' } else { 'terminal' }); closed = $false
+            }
+            if ($v -ne '' -and $v -ne 'live' -and $v -ne 'exited') { [void]$reasons.Add('terminal_' + $v) }
+        } elseif (-not [string]::IsNullOrWhiteSpace($TermHandle)) {
+            if ($hostData.terminalOk) { $entry.terminal = [ordered]@{ handle = $TermHandle; present = $false; closed = $false } }
+            else { $entry.terminal = [ordered]@{ handle = $TermHandle; present = $null; closed = $false } }
+        }
+
+        $associatedAgents = @()
+        if ($hostData.agentOk) {
+            foreach ($a in @($hostData.agents)) {
+                if (Test-MhAgentMatchesResource -Agent $a -WorktreePath $effectivePath -WorktreeId $wtId -TermHandle $TermHandle -Terminal $termEntry) {
+                    $associatedAgents += $a
+                }
+            }
+            foreach ($a in $associatedAgents) {
+                $st = ([string](Get-MhProp $a 'state' '')).Trim().ToLowerInvariant()
+                $ms = ([string](Get-MhProp $a 'mainAgentState' '')).Trim().ToLowerInvariant()
+                $bad = $false
+                if ([string]::IsNullOrWhiteSpace($st) -and [string]::IsNullOrWhiteSpace($ms)) { $bad = $true }
+                elseif ($st -ne '' -and $st -ne 'done') { $bad = $true }
+                elseif ($ms -ne '' -and $ms -ne 'done') { $bad = $true }
+                if ($bad) {
+                    $stateLabel = if ($st) { $st } elseif ($ms) { $ms } else { 'unknown' }
+                    [void]$reasons.Add('agent_' + $stateLabel)
+                }
+            }
+        }
+
+        if ($WorkerMode) {
+            $wstate = Get-MhCleanupWorkerState -DispatchId $DispatchId -Cache $Cache
+            $entry.worker.state = $wstate
+            if ([string]::IsNullOrWhiteSpace($wstate)) { [void]$reasons.Add('worker_state_unavailable') }
+            elseif (@('succeeded', 'failed') -notcontains $wstate.ToLowerInvariant()) { [void]$reasons.Add('worker_not_settled') }
+        }
+
+        if ($hostData.terminalOk -and -not [string]::IsNullOrWhiteSpace($effectivePath)) {
+            $otherLive = New-Object System.Collections.ArrayList
+            foreach ($t in @($hostData.terminals)) {
+                if ((ConvertTo-MhNormalizedPath ([string](Get-MhProp $t 'worktreePath' ''))) -ne $effectivePath) { continue }
+                $h = [string](Get-MhProp $t 'handle' '')
+                if (-not [string]::IsNullOrWhiteSpace($TermHandle) -and [string]::Equals($h, $TermHandle, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                if (Test-MhCleanupTerminalLive $t) { [void]$otherLive.Add($h) }
+            }
+            if (-not $WorkerMode -and $otherLive.Count -gt 0) { [void]$reasons.Add('other_live_terminal') }
+        }
+
+        $actValues = New-Object System.Collections.ArrayList
+        foreach ($v in @($ActivityValues)) { [void]$actValues.Add($v) }
+        if ($null -ne $wtEntry) { [void]$actValues.Add((Get-MhProp $wtEntry 'lastActivityAt' $null)) }
+        if ($null -ne $termEntry) { [void]$actValues.Add((Get-MhProp $termEntry 'lastOutputAt' $null)) }
+        foreach ($a in $associatedAgents) { [void]$actValues.Add((Get-MhProp $a 'updatedAt' $null)) }
+        $latest = Get-MhLatestTimestamp -Values @($actValues.ToArray())
+        if ($null -eq $latest) {
+            [void]$reasons.Add('activity_time_unknown')
+        } else {
+            $entry.lastActivityAt = $latest.ToString('o')
+            $idleMin = ($Now - $latest).TotalMinutes
+            $entry.idleMinutes = [math]::Round($idleMin, 2)
+            if ($idleMin -lt $OlderThanMin) { [void]$reasons.Add('active_recently') }
+        }
+
+        $uniq = New-Object System.Collections.ArrayList
+        foreach ($r in @($reasons.ToArray())) { if (-not $uniq.Contains($r)) { [void]$uniq.Add($r) } }
+        $reasons = $uniq
+
+        if ($reasons.Count -eq 0 -and $null -ne $wtEntry) {
+            $actualPath = [string](Get-MhProp $wtEntry 'path' $WorktreePath)
+            $ds = Get-MhCleanupWorktreeDirtyState -HostInfo $HostInfo -WorktreePath $actualPath
+            if (-not $ds.ok) {
+                [void]$reasons.Add('worktree_status_unavailable')
+                $entry['statusError'] = $ds.error
+            } elseif ($ds.dirty) {
+                [void]$reasons.Add('worktree_dirty')
+                $entry['dirty'] = $true
+            }
+        }
+
+        if ($reasons.Count -gt 0) {
+            $arr = @($reasons.ToArray())
+            $entry.status = 'kept'
+            $entry.reasons = $arr
+            $entry.reason = $arr[0]
+            return @{ Entry = $entry; RecordUpdate = $null }
+        }
+
+        if ($null -eq $wtEntry -and $null -eq $termEntry) {
+            $entry.status = 'already_absent'
+            $update = [ordered]@{
+                status = 'already_absent'; checkedAt = $Now.ToString('o'); olderThanMin = $OlderThanMin; auto = $Auto
+                worktreeRemoved = $false; terminalClosed = $false; branchPreserved = $true
+            }
+            return @{ Entry = $entry; RecordUpdate = $(if ($Execute) { $update } else { $null }) }
+        }
+
+        if (-not $Execute) {
+            $entry.status = 'would_clean'
+            return @{ Entry = $entry; RecordUpdate = $null }
+        }
+
+        $update = [ordered]@{
+            checkedAt = $Now.ToString('o'); olderThanMin = $OlderThanMin; auto = $Auto
+            branchPreserved = $true; terminalClosed = $false; worktreeRemoved = $false
+        }
+
+        if ($WorkerMode) {
+            $rel = Invoke-MhCleanupWorkerRelease -DispatchId $DispatchId
+            $entry.worker.releaseAttempted = $true
+            $entry.worker.releaseOk = [bool]$rel.ok
+            $entry.worker.releaseOutcome = [string]$rel.outcome
+            $update['workerRelease'] = $rel
+            if (-not $rel.ok) {
+                $entry.status = 'failed'; $entry.reason = 'worker_release_failed'; $entry.reasons = @('worker_release_failed'); $entry['error'] = $rel.error
+                return @{ Entry = $entry; RecordUpdate = $null }
+            }
+            $fresh = Get-MhCleanupTerminalList -HostInfo $HostInfo
+            if (-not $fresh.ok) {
+                $entry.status = 'kept'; $entry.reason = 'terminal_list_unavailable'; $entry.reasons = @('terminal_list_unavailable')
+                return @{ Entry = $entry; RecordUpdate = $null }
+            }
+            $liveAfter = New-Object System.Collections.ArrayList
+            foreach ($t in @($fresh.items)) {
+                if ((ConvertTo-MhNormalizedPath ([string](Get-MhProp $t 'worktreePath' ''))) -ne $effectivePath) { continue }
+                if (Test-MhCleanupTerminalLive $t) { [void]$liveAfter.Add([string](Get-MhProp $t 'handle' '')) }
+            }
+            if ($liveAfter.Count -gt 0) {
+                $entry.status = 'kept'; $entry.reason = 'live_terminal_after_release'; $entry.reasons = @('live_terminal_after_release')
+                $entry['liveTerminals'] = @($liveAfter.ToArray())
+                return @{ Entry = $entry; RecordUpdate = $null }
+            }
+        }
+
+        if ($null -ne $termEntry) {
+            $mode = [string]$entry.terminal['closeMode']
+            $close = Close-MhCleanupTrackedTerminal -HostInfo $HostInfo -Handle $TermHandle -UseTab:($mode -eq 'tab')
+            if (-not $close.ok) {
+                $entry.status = 'failed'; $entry.reason = 'terminal_close_failed'; $entry.reasons = @('terminal_close_failed'); $entry['error'] = $close.error
+                return @{ Entry = $entry; RecordUpdate = $null }
+            }
+            $entry.terminal['closed'] = $true
+            $update.terminalClosed = $true
+            $update['terminalHandle'] = $TermHandle
+            $update['closeMode'] = $mode
+        }
+
+        if ($null -ne $wtEntry) {
+            $actualPath = [string](Get-MhProp $wtEntry 'path' $WorktreePath)
+            $rm = Remove-MhCleanupWorktree -HostInfo $HostInfo -WorktreePath $actualPath
+            if (-not $rm.ok -or -not $rm.removed) {
+                $entry.status = 'failed'; $entry.reason = 'worktree_remove_failed'; $entry.reasons = @('worktree_remove_failed')
+                $entry['error'] = if ($rm.error) { $rm.error } else { 'orca worktree rm did not confirm removal' }
+                $entry['cleanupAttempt'] = $rm
+                return @{ Entry = $entry; RecordUpdate = $null }
+            }
+            $update.worktreeRemoved = $true
+            $update['worktreePath'] = $actualPath
+        } else {
+            $update['worktreeMissing'] = $true
+        }
+
+        $update.status = 'cleaned'
+        $update['cleanedAt'] = $Now.ToString('o')
+        $entry.status = 'cleaned'
+        return @{ Entry = $entry; RecordUpdate = $update }
+    } catch {
+        $entry.status = 'failed'
+        $entry.reason = 'cleanup_error'
+        $entry.reasons = @('cleanup_error')
+        $entry['error'] = $_.Exception.Message
+        return @{ Entry = $entry; RecordUpdate = $null }
+    }
+}
+
+function Invoke-MhCleanupCommand {
+    param($Opts, $Cfg, [switch]$Auto)
+    $execute = $Auto.IsPresent -or $Opts.ContainsKey('execute')
+    if ($Opts.ContainsKey('plan')) { $execute = $false }
+    $olderThanMin = 30
+    try { $olderThanMin = [int]$Cfg.cleanup_idle_min } catch { $olderThanMin = 30 }
+    if ($Opts.ContainsKey('older-than-min')) {
+        try { $olderThanMin = [int]$Opts['older-than-min'] } catch { Fail-Mh 2 'invalid --older-than-min value' }
+    }
+    if ($olderThanMin -lt 0) { Fail-Mh 2 '--older-than-min must be >= 0' }
+    $now = [datetimeoffset]::Now
+    $cache = @{}
+    $results = New-Object System.Collections.ArrayList
+    $homeDir = Get-MhHomeDir
+
+    # 1) dispatch records written by this skill after creating a remote worktree
+    $dir = Join-Path $homeDir 'dispatch\records'
+    if (Test-Path -LiteralPath $dir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $rid = 'dispatch:' + [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+            $rec = $null
+            try { $rec = Read-MhJsonFile $f.FullName } catch {
+                [void]$results.Add([ordered]@{ resourceId = $rid; source = 'dispatch'; status = 'kept'; reason = 'record_invalid'; reasons = @('record_invalid'); error = $_.Exception.Message })
+                continue
+            }
+            if ($null -eq $rec) { continue }
+            if (Test-MhCleanupAlreadyRecorded (Get-MhProp $rec 'cleanup' $null)) { continue }
+            $st = [string](Get-MhProp $rec 'status' '')
+            $skip = New-Object System.Collections.ArrayList
+            if (ConvertTo-MhBool (Get-MhProp $rec 'keepRequested' $false) $false) { [void]$skip.Add('user_keep_requested') }
+            if ($st -eq 'blocked') { [void]$skip.Add('owner_blocked') }
+            elseif (@('created', 'running', 'done', 'failed') -notcontains $st) {
+                [void]$skip.Add('owner_status_' + $(if ([string]::IsNullOrWhiteSpace($st)) { 'unknown' } else { $st }))
+            }
+            $hostInfo = @{ name = [string](Get-MhProp $rec 'host' ''); id = [string](Get-MhProp $rec 'hostId' ''); envName = [string](Get-MhProp $rec 'envName' '') }
+            $res = Invoke-MhCleanupResource -Source 'dispatch' -ResourceId $rid -OwnerId ([string](Get-MhProp $rec 'taskId' '')) -OwnerStatus $st -OwnerSkipReasons @($skip.ToArray()) -HostInfo $hostInfo -WorktreePath ([string](Get-MhProp $rec 'worktreePath' '')) -WorktreeName ([string](Get-MhProp $rec 'worktreeName' '')) -Branch ([string](Get-MhProp $rec 'worktreeBranch' '')) -TermHandle '' -ActivityValues @([string](Get-MhProp $rec 'updatedAt' ''), [string](Get-MhProp $rec 'createdAt' '')) -Execute $execute -OlderThanMin $olderThanMin -Now $now -Cache $cache -Auto:$Auto
+            [void]$results.Add($res.Entry)
+            if ($execute -and $null -ne $res.RecordUpdate) {
+                try {
+                    Set-MhObjectProperty -Object $rec -Name 'cleanup' -Value $res.RecordUpdate
+                    Write-MhJsonFile -Path $f.FullName -Object $rec
+                } catch { $res.Entry['recordWriteError'] = $_.Exception.Message }
+            }
+        }
+    }
+
+    # 2) handoff records
+    $dir = Join-Path $homeDir 'handoff\records'
+    if (Test-Path -LiteralPath $dir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $rid = 'handoff:' + [System.IO.Path]::GetFileNameWithoutExtension($f.Name)
+            $rec = $null
+            try { $rec = Read-MhJsonFile $f.FullName } catch {
+                [void]$results.Add([ordered]@{ resourceId = $rid; source = 'handoff'; status = 'kept'; reason = 'record_invalid'; reasons = @('record_invalid'); error = $_.Exception.Message })
+                continue
+            }
+            if ($null -eq $rec) { continue }
+            if (Test-MhCleanupAlreadyRecorded (Get-MhProp $rec 'cleanup' $null)) { continue }
+            $st = [string](Get-MhProp $rec 'status' '')
+            $skip = New-Object System.Collections.ArrayList
+            if ($st -ne 'acked') {
+                [void]$skip.Add('owner_status_' + $(if ([string]::IsNullOrWhiteSpace($st)) { 'unknown' } else { $st }))
+            }
+            $targetHost = [string](Get-MhProp $rec 'targetHost' '')
+            $targetEnv = [string](Get-MhProp $rec 'targetEnv' '')
+            if ([string]::IsNullOrWhiteSpace($targetEnv)) { $targetEnv = $targetHost }
+            $hostInfo = @{ name = $targetHost; id = [string](Get-MhProp $rec 'targetId' ''); envName = $targetEnv }
+            $branch = [string](Get-MhProp $rec 'remoteBranch' '')
+            if ([string]::IsNullOrWhiteSpace($branch)) { $branch = [string](Get-MhProp $rec 'branch' '') }
+            $res = Invoke-MhCleanupResource -Source 'handoff' -ResourceId $rid -OwnerId ([string](Get-MhProp $rec 'slug' '')) -OwnerStatus $st -OwnerSkipReasons @($skip.ToArray()) -HostInfo $hostInfo -WorktreePath ([string](Get-MhProp $rec 'worktreePath' '')) -WorktreeName ([string](Get-MhProp $rec 'worktreeName' '')) -Branch $branch -TermHandle ([string](Get-MhProp $rec 'termHandle' '')) -ActivityValues @([string](Get-MhProp $rec 'ackedAt' ''), [string](Get-MhProp $rec 'createdAt' ''), [string](Get-MhProp $rec 'updatedAt' '')) -Execute $execute -OlderThanMin $olderThanMin -Now $now -Cache $cache -Auto:$Auto
+            [void]$results.Add($res.Entry)
+            if ($execute -and $null -ne $res.RecordUpdate) {
+                try {
+                    Set-MhObjectProperty -Object $rec -Name 'cleanup' -Value $res.RecordUpdate
+                    Write-MhJsonFile -Path $f.FullName -Object $rec
+                } catch { $res.Entry['recordWriteError'] = $_.Exception.Message }
+            }
+        }
+    }
+
+    # 3) batch runs: only workers with a dispatch id and a recorded worktree name
+    $dir = Join-Path $homeDir 'batch'
+    if (Test-Path -LiteralPath $dir) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $state = $null
+            try { $state = Read-MhJsonFile $f.FullName } catch {
+                [void]$results.Add([ordered]@{ resourceId = ('batch:' + $f.BaseName); source = 'batch'; status = 'kept'; reason = 'record_invalid'; reasons = @('record_invalid'); error = $_.Exception.Message })
+                continue
+            }
+            if ($null -eq $state) { continue }
+            $tasks = @(Get-MhArray (Get-MhProp $state 'tasks' @()))
+            $stateChanged = $false
+            $runId = [string](Get-MhProp $state 'runId' '')
+            foreach ($t in $tasks) {
+                $dispatchId = [string](Get-MhProp $t 'dispatchId' '')
+                if ([string]::IsNullOrWhiteSpace($dispatchId)) { continue }
+                if (Test-MhCleanupAlreadyRecorded (Get-MhProp $t 'cleanup' $null)) { continue }
+                $taskId = [string](Get-MhProp $t 'id' '')
+                $rid = 'batch:' + $f.BaseName + ':' + $taskId
+                $st = [string](Get-MhProp $t 'status' '')
+                $skip = New-Object System.Collections.ArrayList
+                if ($st -eq 'blocked') { [void]$skip.Add('owner_blocked') }
+                $hostInfo = @{ name = [string](Get-MhProp $t 'targetHost' ''); id = [string](Get-MhProp $t 'targetId' ''); envName = [string](Get-MhProp $t 'targetEnv' '') }
+                $res = Invoke-MhCleanupResource -Source 'batch' -ResourceId $rid -OwnerId ($runId + ':' + $taskId) -OwnerStatus $st -OwnerSkipReasons @($skip.ToArray()) -HostInfo $hostInfo -WorktreePath '' -WorktreeName ([string](Get-MhProp $t 'worktreeName' '')) -Branch '' -TermHandle '' -ActivityValues @([string](Get-MhProp $t 'launchedAt' ''), [string](Get-MhProp $state 'updatedAt' ''), [string](Get-MhProp $state 'createdAt' '')) -WorkerMode $true -DispatchId $dispatchId -Execute $execute -OlderThanMin $olderThanMin -Now $now -Cache $cache -Auto:$Auto
+                [void]$results.Add($res.Entry)
+                if ($execute -and $null -ne $res.RecordUpdate) {
+                    try {
+                        Set-MhObjectProperty -Object $t -Name 'cleanup' -Value $res.RecordUpdate
+                        $stateChanged = $true
+                    } catch { $res.Entry['recordWriteError'] = $_.Exception.Message }
+                }
+            }
+            if ($execute -and $stateChanged) {
+                try { Write-MhJsonFile -Path $f.FullName -Object $state } catch { }
+            }
+        }
+    }
+
+    $entries = @($results.ToArray())
+    $counts = [ordered]@{ cleaned = 0; wouldClean = 0; alreadyAbsent = 0; kept = 0; failed = 0 }
+    foreach ($e in $entries) {
+        switch ([string]$e.status) {
+            'cleaned' { $counts.cleaned++ }
+            'would_clean' { $counts.wouldClean++ }
+            'already_absent' { $counts.alreadyAbsent++ }
+            'kept' { $counts.kept++ }
+            'failed' { $counts.failed++ }
+            default { $counts.kept++ }
+        }
+    }
+    $ok = ($counts.failed -eq 0)
+    $code = if ($execute -and $counts.failed -gt 0) { 2 } else { 0 }
+    return @{ ExitCode = $code; Output = [ordered]@{
+        ok = $ok; command = 'cleanup'; dryRun = (-not $execute); execute = $execute; auto = [bool]$Auto
+        olderThanMin = $olderThanMin; idleBefore = $now.AddMinutes(-$olderThanMin).ToString('o')
+        tracked = $entries.Count; counts = $counts; results = $entries
+    } }
+}
+
+# ---------------------------------------------------------------------------
 # CLI parsing and entry
 # ---------------------------------------------------------------------------
 
 function Get-MhFlagNames {
-    return @('help', 'h', 'version', 'confirm', 'confirmed', 'auto-created', 'merged', 'execute', 'plan', 'require-config', 'no-require-config', 'bootstrap-test-config', 'keep-worktree', 'keep', 'wait', 'no-wait', 'resume', 'include-resources', 'no-resources')
+    return @('help', 'h', 'version', 'confirm', 'confirmed', 'auto-created', 'merged', 'execute', 'plan', 'require-config', 'no-require-config', 'bootstrap-test-config', 'keep-worktree', 'keep', 'wait', 'no-wait', 'resume', 'include-resources', 'no-resources', 'no-auto-cleanup')
 }
 
 function Read-MhCliArguments {
@@ -3625,14 +4406,36 @@ function Get-MhHelpText {
         '  sessions [--session-read <orcaSessionId>] [--limit <N>]',
         '                                                   列出本机 Orca 会话；按需读取对话用于批量 handoff',
         '  calibration                                      查看仓外校准库条目',
+        '  cleanup [--older-than-min <分钟>] [--execute]     预览/执行清理本技能创建且已不再使用的 worktree 与会话',
+        '                                                   默认只预览；只清本技能登记资源，保留分支，要求空闲达到阈值',
         '',
         '退出码：0 成功；2 参数/运行/任务失败；3 环境阻塞待补全；4 批量等待超时；5 资源排队超时；',
         '        6 handoff 回执超时待处理；10 需要当前轮明确确认；12 受保护分支规则拒绝。',
         '',
         '状态与校准保存在仓外目录（%LOCALAPPDATA%\\yang-skill\\multi-host，可用 YANG_MULTI_HOST_HOME 覆盖）；',
-        '不写入任何密钥/生产凭据；--confirm 仅表示当前轮已获授权（push master / 部署）。'
+        '不写入任何密钥/生产凭据；--confirm 仅表示当前轮已获授权（push master / 部署）。',
+        'dispatch/handoff/batch 非预览完成后会按 cleanup_auto 自动清理已登记且安全的旧资源；',
+        '--no-auto-cleanup 可跳过本次自动清理；自动清理失败不会改变主命令退出码。'
     )
     return ($lines -join "`n")
+}
+
+function Test-MhOutputDryRun {
+    param($Output)
+    if ($null -eq $Output) { return $true }
+    if ($Output -is [System.Collections.IDictionary]) {
+        if ($Output.Contains('dryRun')) { return [bool]$Output['dryRun'] }
+        if ($Output.Contains('results')) {
+            $items = @(Get-MhArray $Output['results'])
+            if ($items.Count -eq 0) { return $true }
+            foreach ($it in $items) {
+                $inner = Get-MhProp $it 'result' $it
+                if (-not (Test-MhOutputDryRun -Output $inner)) { return $false }
+            }
+            return $true
+        }
+    }
+    return $false
 }
 
 function Invoke-MhCli {
@@ -3664,6 +4467,7 @@ function Invoke-MhCli {
         'batch' { $result = Invoke-MhBatchCommand -Opts $opts -Cfg $cfg }
         'sessions' { $result = Invoke-MhSessionsCommand -Opts $opts -Cfg $cfg }
         'calibration' { $result = Invoke-MhCalibrationCommand -Opts $opts -Cfg $cfg }
+        'cleanup' { $result = Invoke-MhCleanupCommand -Opts $opts -Cfg $cfg }
         default { Fail-Mh 2 "unknown command: $cmd (use --help)" }
     }
     if ($null -eq $result) { Fail-Mh 2 'internal: command returned no result' }
@@ -3673,6 +4477,17 @@ function Invoke-MhCli {
         if (-not $out.Contains('command')) { $out['command'] = $cmd }
         if (-not $out.Contains('ok')) { $out['ok'] = ($code -eq 0) } else { $out['ok'] = ($code -eq 0) -and [bool](Get-MhProp $out 'ok' $true) }
         if (-not $out.Contains('exitCode')) { $out['exitCode'] = $code } else { $out['exitCode'] = $code }
+    }
+    if ($out -is [System.Collections.IDictionary] -and -not $opts.ContainsKey('no-auto-cleanup') -and @('dispatch', 'handoff', 'batch') -contains $cmd) {
+        $cleanupAuto = ConvertTo-MhBool (Get-MhProp $cfg 'cleanup_auto' $true) $true
+        if ($cleanupAuto -and -not (Test-MhOutputDryRun -Output $out)) {
+            try {
+                $ac = Invoke-MhCleanupCommand -Opts @{} -Cfg $cfg -Auto
+                $out['autoCleanup'] = $ac.Output
+            } catch {
+                $out['autoCleanup'] = [ordered]@{ ok = $false; error = $_.Exception.Message }
+            }
+        }
     }
     Write-Output ($out | ConvertTo-Json -Depth 14)
     return $code

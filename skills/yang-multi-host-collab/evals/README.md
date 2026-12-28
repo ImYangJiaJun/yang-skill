@@ -4,8 +4,8 @@
 
 ## 文件用途
 
-- `evals.json`：8 条离线行为评测用例（`id` 0–7），结构为 `{skill_name, evals: [{id, prompt, expected_output, assertions}]}`，与 skill-creator 风格 evals 兼容。覆盖路由/确认闸门、环境预检与敏感文件阻塞、资源调度门槛与校准、Handoff 过滤与回执/退出 6、回执未按协议的超时根因与 worktree 清理、批量冲突自动串行与关机边界、Git 护栏、Argus 采集边界。
-- `trigger_queries.json`：20 条触发边界查询（10 条应触发：7 中文 + 3 英文；10 条 near-miss 不应触发），用于检验 `description` 的触发边界。
+- `evals.json`：9 条离线行为评测用例（`id` 0–8），结构为 `{skill_name, evals: [{id, prompt, expected_output, assertions}]}`，与 skill-creator 风格 evals 兼容。覆盖路由/确认闸门、环境预检与敏感文件阻塞、资源调度门槛与校准、Handoff 过滤与回执/退出 6、回执未按协议的超时根因与 worktree 清理、批量冲突自动串行与关机边界、Git 护栏、Argus 采集边界，以及只清本技能登记资源、保留分支与自动 cleanup 边界。
+- `trigger_queries.json`：22 条触发边界查询（11 条应触发：8 中文 + 3 英文；11 条 near-miss 不应触发），用于检验 `description` 的触发边界。
 - `README.md`：本说明与手动执行协议。
 
 ## 手动运行行为评测（with / without skill）

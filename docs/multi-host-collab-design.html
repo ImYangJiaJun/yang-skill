@@ -324,10 +324,11 @@
         <li><a class="nav-link" href="#dispatch"><span class="num">04</span>能力一 · 任务分发</a></li>
         <li><a class="nav-link" href="#handoff"><span class="num">05</span>能力二 · 跨机 Handoff</a></li>
         <li><a class="nav-link" href="#batch"><span class="num">06</span>能力三 · 批量编排</a></li>
-        <li><a class="nav-link" href="#git-gate"><span class="num">07</span>Git 护栏</a></li>
-        <li><a class="nav-link" href="#state"><span class="num">08</span>状态与数据边界</a></li>
-        <li><a class="nav-link" href="#baseline"><span class="num">09</span>Argus 与实测基线</a></li>
-        <li><a class="nav-link" href="#delivery"><span class="num">10</span>交付、排期与验收</a></li>
+        <li><a class="nav-link" href="#cleanup"><span class="num">07</span>清理登记资源</a></li>
+        <li><a class="nav-link" href="#git-gate"><span class="num">08</span>Git 护栏</a></li>
+        <li><a class="nav-link" href="#state"><span class="num">09</span>状态与数据边界</a></li>
+        <li><a class="nav-link" href="#baseline"><span class="num">10</span>Argus 与实测基线</a></li>
+        <li><a class="nav-link" href="#delivery"><span class="num">11</span>交付、排期与验收</a></li>
       </ol>
     </nav>
     <div class="rail-legend">
@@ -337,7 +338,7 @@
       <div class="legend-item"><span class="legend-swatch gate"></span>需要你确认或补全</div>
       <div class="legend-item"><span class="legend-swatch risk"></span>风险 / 失败分支</div>
     </div>
-    <div class="rail-foot">设计稿 v0.1<br>2026-12-27 · 待确认<br>第一期仅 Windows</div>
+    <div class="rail-foot">设计稿 v0.2<br>2026-12-28 · 增补登记清理<br>第一期仅 Windows</div>
   </aside>
 
   <main id="main">
@@ -1432,9 +1433,74 @@ orca orchestration check --peek --wait --timeout-ms 90000 --json</pre>
       </div>
     </section>
 
-    <section class="chapter" id="git-gate">
+    <section class="chapter" id="cleanup">
       <div class="chapter-head">
         <span class="chapter-no" aria-hidden="true">07</span>
+        <div>
+          <h2>清理登记资源：只清本技能创建、确认不再使用的 worktree 与会话</h2>
+          <p>跨机任务结束后，不能靠“看起来像旧的”或 Orca 全局规则去猜哪些可以删。新增的 <code>cleanup</code> 只扫描本技能在仓外状态目录登记的资源，必须全部通过安全闸门才动手；默认只预览，<strong>分支始终保留</strong>，<code>cleanup_auto</code> 默认开启、空闲阈值默认 30 分钟。</p>
+        </div>
+      </div>
+
+      <div class="diagram-panel">
+        <div class="panel-head">
+          <div class="panel-title"><h3>清理判定与执行顺序</h3><span>登记资源 · 全部闸门 · 无 force · 留分支</span></div>
+        </div>
+        <div class="state-rail" role="group" aria-label="清理流程">
+          <span class="state-label">CLEANUP</span>
+          <span class="state-item">默认预览<small>cleanup</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">只读门禁<small>登记 · 空闲 ≥ 30m · done · 干净</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item gate">保留并说明<small>kept / reasons</small></span>
+          <span class="state-arrow" aria-hidden="true">|</span>
+          <span class="state-item good">可清理<small>would_clean</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">执行键<small>--execute</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">worker-release<small>批量 worker</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">关闭登记终端<small>tab 无他终端才 --tab</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">worktree rm<small>不带 --force / --delete-branch</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item good">cleaned<small>分支保留</small></span>
+        </div>
+        <p class="diagram-note"><b>只清三类登记记录：</b><code>dispatch/records/*.json</code>（非 blocked、非 keepRequested）、<code>handoff/records/*.json</code>（仅 <code>acked</code>）、<code>batch/*.json</code> 中带 <code>dispatchId</code> 与 <code>worktreeName</code> 的任务（worker 必须 settled）。用户自建 worktree 不在登记内，不扫描也不动；不调用 Orca 全局 <code>workspace cleanup</code>。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>硬闸门：任一不满足就保留</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>检查项</th><th>保留原因示例</th></tr></thead>
+              <tbody>
+                <tr><td>归属状态</td><td><code>owner_status_sent</code>（handoff 未 acked）、<code>owner_blocked</code>、<code>user_keep_requested</code>、<code>worktree_untracked</code></td></tr>
+                <tr><td>关联 agent 与终端</td><td><code>agent_working</code>、<code>other_live_terminal</code>、<code>terminal_unverifiable</code>；批量 worker 必须 <code>succeeded</code>/<code>failed</code>，释放后重查无 live 终端</td></tr>
+                <tr><td>空闲与工作树</td><td>取记录 / worktree / terminal / agent 最新时间；<code>active_recently</code>（默认 30 分钟内）、<code>worktree_dirty</code>（未提交/未跟踪）、<code>activity_time_unknown</code></td></tr>
+                <tr><td>归属与列表安全</td><td>只按登记路径精确匹配或唯一 <code>worktreeName</code>；<code>worktree_main</code>、<code>worktree_pinned</code>、<code>worktree_ambiguous</code>、任一列表查询失败</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">失败保留现场：<code>terminal_close_failed</code> 不会继续删 worktree，<code>worktree_remove_failed</code> / <code>worker_release_failed</code> 记 <code>failed</code> 且回写恢复留待下次；执行有 failed 退出 2，预览始终 0；成功或已不存在后记录 <code>cleanup.status</code>，后续幂等跳过。</p>
+        </div>
+        <div>
+          <div class="callout callout--gate">
+            <h4>三条不可越过的边界</h4>
+            <p><strong>只清本技能登记的：</strong>不扫描用户自建 worktree，不调用 Orca 全局清理规则，不执行 <code>git branch -D</code> / <code>git push origin --delete</code>。</p>
+            <p><strong>不用暴力：</strong>始终 <code>orca worktree rm</code> 不带 <code>--force</code>、不带 <code>--delete-branch</code>；关闭窗口仅用记录的 <code>termHandle</code>，绝不 <code>--worktree ... --all</code>。</p>
+            <p><strong>自动但不越权：</strong>非预览 <code>dispatch</code>/<code>handoff</code>/<code>batch</code> 完成后附加一次自动清理（<code>autoCleanup</code>），plan 不触发；<code>--no-auto-cleanup</code> 可跳过，自动清理失败不改变主命令退出码。</p>
+          </div>
+          <div class="code-panel"><span class="c"># 只预览，不删除任何东西</span>
+          multi_host.ps1 cleanup
+          <span class="c"># 调整空闲阈值（默认 30 分钟）</span>
+          multi_host.ps1 cleanup --older-than-min 60
+          <span class="c"># 显式执行；保留分支，不使用 --force</span>
+          multi_host.ps1 cleanup --execute
+          <span class="c"># 本次主命令完成后跳过自动清理</span>
+          multi_host.ps1 handoff ... --no-auto-cleanup</div>
+          <p class="note">Orca 只读探针与清理相关字段（worktree list / terminal list / agent list / worker-release）见 <code>references/platform-notes.md</code>；真实删除执行由离线 mock 测试覆盖，尚未在真机执行删除，详见 <code>references/cleanup.md</code>。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="git-gate">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">08</span>
         <div>
           <h2>Git 护栏：自动化只能在允许的边界内动手</h2>
           <p>master 是主开发分支，推送与部署必须由你把关。规则不靠远端 Claude 的“自觉”——它当前运行在 bypass permissions 下——而是同时落实到脚本护栏、本地 pre-push hook 与建议开启的 Gitea 服务端保护三层。</p>
@@ -1601,7 +1667,7 @@ orca orchestration check --peek --wait --timeout-ms 90000 --json</pre>
 
     <section class="chapter" id="state">
       <div class="chapter-head">
-        <span class="chapter-no" aria-hidden="true">08</span>
+        <span class="chapter-no" aria-hidden="true">09</span>
         <div>
           <h2>状态、校准与数据边界</h2>
           <p>流程是否清楚，也取决于“每件事现在停在哪一步”。任务、环境阻塞、handoff 回执与校准记录都存入仓外状态目录，仓库里只保留 Skill、脚本与脱敏说明；任何敏感值都不进入日志、状态库或提示文本。</p>
@@ -1701,7 +1767,7 @@ cargo 参数: -j 6                   # 首版</pre>
 
     <section class="chapter" id="baseline">
       <div class="chapter-head">
-        <span class="chapter-no" aria-hidden="true">09</span>
+        <span class="chapter-no" aria-hidden="true">10</span>
         <div>
           <h2>Argus 探测机制与实测基线</h2>
           <p>下面列出已经在本机与远端 Windows 主机上真实跑过的数据，以及仍待实测或人工配置的部分。实测数字是当前时点的样本，不是通用常量；设计确认后的实现阶段已补测真实 <code>cargo test</code> 运行（见本节下方），完整实现状态以 README / CHANGELOG 为准。</p>
@@ -1823,7 +1889,7 @@ cargo 参数: -j 6                   # 首版</pre>
 
     <section class="chapter" id="delivery">
       <div class="chapter-head">
-        <span class="chapter-no" aria-hidden="true">10</span>
+        <span class="chapter-no" aria-hidden="true">11</span>
         <div>
           <h2>交付结构、排期与验收</h2>
           <p>按仓库既有约定交付一个 Skill：中文内容、触发式 description、原生 PowerShell / cmd 脚本、无 Python/Node 依赖，同时更新 README、CHANGELOG 与插件版本。第一期只做 Windows；Mac 适配不占本期工期。</p>

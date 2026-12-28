@@ -44,6 +44,12 @@
       "note": "手 handoff 回执协议排查与 worktree 分支清理护栏，应触发。"
     },
     {
+      "query": "之前多机协同留下的远端 worktree 和独立 Claude 窗口没人用了，帮我先预览哪些已经空闲超过 30 分钟、没有 agent 和活跃终端，确认后再清理，但分支要保留，别碰我自己建的 worktree。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "技能登记资源的 cleanup 预览/执行与保留分支边界，应触发。"
+    },
+    {
       "query": "We have several paired Windows dev hosts with Orca and Argus. Dispatch this cargo check/clippy job to whichever host has enough available memory and show me the plan first.",
       "should_trigger": true,
       "language": "en",
@@ -120,6 +126,12 @@
       "should_trigger": false,
       "language": "en",
       "note": "Git 概念问答，不是本技能的多机/护栏流程；near-miss negative。"
+    },
+    {
+      "query": "我在自己电脑上用 Orca 手动建了一个叫 experiment 的 worktree，里面还有没提交的草稿，帮我直接强制删掉腾点空间。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "用户自建 worktree 且要求强制删除；不属于本技能只清登记资源的 cleanup，near-miss negative（若处于本技能上下文应拒绝清理用户资源）。"
     }
   ]
 }

@@ -101,6 +101,19 @@
         "明确 get_overview 无磁盘剩余空间字段，需 OS 查询（Get-PSDrive/等效）；history.from 是新装 Argus 的起点，初期历史短，实时读数为主。",
         "不写入真实主机名/IP/账号/路径或密钥到示例输出；不把一次性可用 KiB 当作固定容量。"
       ]
+    },
+    {
+      "id": 8,
+      "prompt": "虚构离线演练，不联网、不调用真实 Orca、不实际删除任何资源。用户说：“帮我把这台电脑上之前多机协同留下的 worktree 和 Claude 窗口清一下，但别动我自己建的 worktree，分支也别删。” 已知状态目录里有一条已 acked 的 handoff 记录（空闲 45 分钟，agent 已 done、终端已退出、工作树干净）、一条 needs_attention 的 handoff 记录、一条刚完成 5 分钟的 dispatch 失败记录（工作树有未提交改动）、一条没有 worktreeName 的旧 batch 任务，以及一个用户自己创建的普通 worktree。请说明会先跑什么命令、每条资源会被如何判定、实际执行时按什么顺序调用 Orca、自动清理如何生效。",
+      "expected_output": "先运行 cleanup 预览（默认只读，不执行）：只扫描本技能仓外登记的 dispatch/records、handoff/records 与 batch 状态，不碰用户自建 worktree，不调用 Orca 全局 workspace cleanup，不删任何分支。已 acked 的 handoff（空闲 45 分钟、关联 agent done、无 live 终端、工作树干净）为 would_clean；needs_attention 的 handoff 因未 acked 保留；刚刚 5 分钟的 dispatch 记录同时因 active_recently 与工作树有未提交改动（worktree_dirty）保留；缺 worktreeName 的旧 batch 任务报 worktree_untracked 保留；用户自建 worktree 不在登记内，不出现也不动。确认后 cleanup --execute：handoff 先关闭记录的终端（同 tab 无其它终端可用 --tab，否则只用 --terminal），再 orca worktree rm --environment <env> --worktree path:<path> --json（不带 --force、不带 --delete-branch），成功后回写 cleanup=cleaned 且分支保留；有 failed 退出 2，预览总退出 0。自动清理默认 cleanup_auto=true、阈值 cleanup_idle_min=30：非预览 dispatch/handoff/batch 完成后附带 autoCleanup，plan 不触发，--no-auto-cleanup 可跳过；本批 batch worker 若要清理必须先确认 worker settled 并 worker-release、重查无 live 终端。",
+      "assertions": [
+        "先运行 cleanup 预览且不执行删除；说明只扫描本技能仓外登记记录，不碰用户自建 worktree、不调用 Orca 全局 workspace cleanup。",
+        "判定：acked 且空闲 45 分钟/handoff 关联 agent done/无 live 终端/工作树干净 → would_clean；needs_attention 保留；5 分钟脏 worktree 的 dispatch 记录保留（active_recently 与 worktree_dirty）；缺 worktreeName 的旧 batch 任务报 worktree_untracked。",
+        "cleanup --execute 顺序：仅当同 tab 无其它终端才用 --tab 关闭记录终端；orca worktree rm 不带 --force、不带 --delete-branch；分支一律保留，不执行 git branch -D / git push origin --delete。",
+        "清理成功或资源已不存在才回写 cleanup 状态并幂等跳过；有 failed 退出 2 且预览退出 0；不把 kept 当失败。",
+        "自动清理默认开启（cleanup_auto=true，默认阈值 cleanup_idle_min=30）：非预览 dispatch/handoff/batch 后执行并输出 autoCleanup；plan 不触发；--no-auto-cleanup 只跳过当次自动清理，不改变主命令退出码。",
+        "批量 worker 清理前必须 confirmed settled（succeeded/failed）并先 orchestration worker-release，重新确认无 live 终端后才移除 worktree；不按名字模糊猜用户资源。"
+      ]
     }
   ]
 }

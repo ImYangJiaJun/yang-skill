@@ -89,8 +89,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
 - **fresh execute**：实时读取主机与项目，验证每个任务的目标环境/项目存在并解析 `projectId`，失败即退出 2，不创建 Run；把每任务 spec 写到 `$YANG_MULTI_HOST_HOME/batch/specs/<slug>-<hash>.md`，状态文件写到 `$YANG_MULTI_HOST_HOME/batch/<hash>.json`。调用 `orca orchestration run-create --objective <objective> --json`，从返回中提取 `runId`（优先 `result.runId` / `result.run.id` / `result.id`，避免误取顶层请求 id）。
 - 按拓扑顺序对每个任务调用 `orca orchestration task-create --spec-file <specPath> --task-title <title> --run <runId> [--deps <jsonArray>] --json`，提取 `orcaTaskId`（`result.taskId` / `taskId` / `result.task.id` / `result.id`），将 `orcaTaskId`、`dispatchId` 等随状态持久化。
 - 启动循环：调用 `orca orchestration task-list --run <runId> --json` 拉取任务状态；找出“尚未尝试启动、且依赖全部 `completed`”的任务（最多 `max-workers` 个并发，默认 4），逐个调用：
-  `orca orchestration worker-start --task <orcaTaskId> --run <runId> --worktree new-top-level --repo <repoSelector> --agent <agent> [--on <targetEnv>] [--base-branch <ref>] [--model <model>] [--effort <effort>] --json`。
-  `repoSelector` 优先用 `id:<repoId>`（来自实时 project setups），否则 `name:<displayName>`。只有 `--on` 指定远端环境时 worker 在远端执行；Run 仍在本机。若某任务启动错误，记 `launchError`，继续其余任务；不静默丢弃。
+  `orca orchestration worker-start --task <orcaTaskId> --run <runId> --worktree new-top-level --name <worktreeName> --repo <repoSelector> --agent <agent> [--on <targetEnv>] [--base-branch <ref>] [--model <model>] [--effort <effort>] --json`。
+  `worktreeName` 形如 `mh-batch-<taskSlug>-<runHash>` 并在启动时随任务状态持久化（含 `dispatchId`），用于后续 `cleanup` 精确匹配本技能创建的 worker worktree。`repoSelector` 优先用 `id:<repoId>`（来自实时 project setups），否则 `name:<displayName>`。只有 `--on` 指定远端环境时 worker 在远端执行；Run 仍在本机。若某任务启动错误，记 `launchError`，继续其余任务；不静默丢弃。
 - 状态轮询：`task-list` 更新 `status`；终态包括 `completed`、`failed`、`cancelled`、`blocked`。`--wait`（且非 `--no-wait`）循环直到全部终态、超时或停滞；默认每 `poll-ms`（10000）刷新，`--timeout-sec` 默认 1800。`--no-wait` 只做一轮创建/启动并返回状态，不等待终态。
 - 退出码：全部成功 0；有任务失败/启动失败 2；等待超时 4；存在 blocked 且无 failed 3；参数/校验错误 2。
 - `--resume --run-id <runId> --tasks-file <json>`：读取（或重建）对应 hash 状态文件，`--run-id` 必需；用于继续上次未完成的任务（不重新创建已有 Run；仍会按 tasks-file 校验/重建计划）。状态文件是私有运行数据，不要提交到仓库；不要手改 `orcaTaskId`/`dispatchId` 冒充结果。
@@ -98,7 +98,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
 
 ## 验收与报告
 
-报告应包含：`dryRun`、`objective`、`runId`、`order`、`conflictPairs`、每个任务的 `status` / `orcaTaskId` / `dispatchId` / `launchError`、等待耗时、状态文件路径。worker 启动后仍在目标 worktree 运行；不要因为本机收到“已启动”就宣布业务任务完成，必须等 `task-list` 终态并汇总每个 worker 的实际结果/失败。需要人工验收、合并或部署时按 [git-guard.md](git-guard.md) 停下确认。
+报告应包含：`dryRun`、`objective`、`runId`、`order`、`conflictPairs`、每个任务的 `status` / `orcaTaskId` / `dispatchId` / `worktreeName` / `launchError`、等待耗时、状态文件路径。worker 启动后仍在目标 worktree 运行；不要因为本机收到“已启动”就宣布业务任务完成，必须等 `task-list` 终态并汇总每个 worker 的实际结果/失败。需要人工验收、合并或部署时按 [git-guard.md](git-guard.md) 停下确认。任务 worker 已 settled（`succeeded`/`failed`）且空闲超过阈值后，`cleanup` 会先 `orchestration worker-release`、确认无 live 终端，再不带 `--force` 移除登记 worktree（分支保留）；缺少 `dispatchId` 或 `worktreeName` 的旧状态任务会 `worktree_untracked` 保留，不按名字猜。见 [cleanup.md](cleanup.md)。
 
 ## 验证状态
 

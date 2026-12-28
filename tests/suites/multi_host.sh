@@ -117,6 +117,111 @@ mh_write_local_probe() {
 EOF
 }
 
+mh_win_slash() {
+    _win_path "$1" | sed 's#\\#/#g'
+}
+
+mh_git_dir() {
+    mkdir -p "$1"
+    git -C "$1" init -q
+    git -C "$1" config core.autocrlf false
+    git -C "$1" -c user.name=MHTest -c user.email=mh@example.test commit -q --allow-empty -m init
+}
+
+mh_write_cleanup_mock() {
+    cat > "$1" <<'MOCKEOF'
+$a = @($args)
+$fix = Join-Path (Split-Path $env:YANG_MULTI_HOST_HOME -Parent) 'fix'
+if (-not (Test-Path -LiteralPath $fix)) { New-Item -ItemType Directory -Path $fix -Force | Out-Null }
+$log = Join-Path $fix 'calls.log'
+Add-Content -LiteralPath $log -Value ($a -join ' ')
+function Read-Fixture([string]$name, [string]$defaultText) {
+    $p = Join-Path $fix $name
+    if (Test-Path -LiteralPath $p) { return [IO.File]::ReadAllText($p) }
+    return $defaultText
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'worktree' -and $a[1] -eq 'list') {
+    $items = Read-Fixture 'worktrees.json' '[]'
+    Write-Output ('{"ok":true,"result":{"worktrees":' + $items + '}}')
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'terminal' -and $a[1] -eq 'list') {
+    $items = Read-Fixture 'terminals.json' '[]'
+    Write-Output ('{"ok":true,"result":{"terminals":' + $items + '}}')
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'agent' -and $a[1] -eq 'list') {
+    $items = Read-Fixture 'agents.json' '[]'
+    Write-Output ('{"ok":true,"result":{"agents":' + $items + '}}')
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'terminal' -and $a[1] -eq 'close') {
+    if (Test-Path (Join-Path $fix 'close-fail')) { Write-Output '{"ok":false,"error":{"message":"close failed"}}'; exit 1 }
+    Write-Output '{"ok":true,"result":{"closed":true}}'
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'worktree' -and $a[1] -eq 'rm') {
+    if (Test-Path (Join-Path $fix 'rm-fail')) { Write-Output '{"ok":false,"error":{"message":"rm failed"}}'; exit 1 }
+    Write-Output '{"ok":true,"result":{"removed":true,"branchDeleted":false}}'
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'orchestration' -and $a[1] -eq 'worker-list') {
+    $items = Read-Fixture 'workers.json' '[]'
+    Write-Output ('{"ok":true,"result":{"workers":' + $items + '}}')
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'orchestration' -and $a[1] -eq 'worker-show') {
+    $state = (Read-Fixture 'worker-show-state.txt' 'succeeded').Trim()
+    Write-Output ('{"ok":true,"result":{"state":"' + $state + '"}}')
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'orchestration' -and $a[1] -eq 'worker-release') {
+    if (Test-Path (Join-Path $fix 'release-fail')) { Write-Output '{"ok":false,"error":{"message":"release failed"}}'; exit 1 }
+    Write-Output '{"ok":true,"result":{"outcome":"released","status":"released"}}'
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'terminal' -and $a[1] -eq 'create') {
+    Write-Output '{"ok":true,"result":{"terminal":{"handle":"term-payload-1"}}}'
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'terminal' -and $a[1] -eq 'read') {
+    $dirty = Test-Path -LiteralPath (Join-Path $fix 'remote-dirty')
+    $statusText = if ($dirty) { '?? dirty.txt' } else { '' }
+    $obj = ([ordered]@{ ok = $true; exitCode = 0; dirty = $dirty; statusText = $statusText } | ConvertTo-Json -Compress)
+    $b = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($obj))
+    $tail = @()
+    for ($i = 0; $i -lt $b.Length; $i += 48) { $tail += ('MH_CHUNK:' + $b.Substring($i, [Math]::Min(48, $b.Length - $i))) }
+    $tail += 'MH_DONE:ok'
+    Write-Output (@{ ok = $true; result = @{ terminal = @{ tail = $tail } } } | ConvertTo-Json -Depth 8 -Compress)
+    exit 0
+}
+Write-Output ('{"ok":false,"error":{"message":"mock unsupported: ' + (($a -join ' ').Replace('"','\"')) + '"}}')
+exit 1
+MOCKEOF
+}
+
+mh_write_dispatch_record() {
+    _rec_file=$1
+    _rec_task=$2
+    _rec_wt=$3
+    _rec_status=$4
+    _rec_keep=$5
+    _rec_ts=$6
+    _rec_name=$7
+    _rec_wtwin=$(mh_win_slash "$_rec_wt")
+    mkdir -p "$(dirname "$_rec_file")"
+    cat > "$_rec_file" <<EOF
+{"version":1,"taskId":"$_rec_task","command":"echo hi","projectId":"git:mock.example/demo/repo","projectPath":"C:/mock/repo","branch":"master","host":"local","hostId":"local","envName":"","worktreeName":"$_rec_name","worktreePath":"$_rec_wtwin","worktreeBranch":"refs/heads/feature/$_rec_name","status":"$_rec_status","keepRequested":$_rec_keep,"createdAt":"$_rec_ts","updatedAt":"$_rec_ts"}
+EOF
+}
+
+mh_cleanup_wt_json() {
+    # name, path, displayName, lastActivityAt, pinned, branch
+    _cw_path=$(mh_win_slash "$2")
+    printf '{"id":"repo::%s","path":"%s","displayName":"%s","branch":"refs/heads/%s","isMainWorktree":false,"isPinned":%s,"lastActivityAt":%s,"workspaceStatus":"clean"}' \
+        "$_cw_path" "$_cw_path" "$3" "${6:-feature/demo}" "${5:-false}" "${4:-1700000000000}"
+}
+
 # ---------------------------------------------------------------------------
 # Windows-only stub entries (core / mac / linux on any platform)
 # ---------------------------------------------------------------------------
@@ -481,6 +586,210 @@ test_mh_sessions_listing() {
     assert_contains "sessions transcript included" "$RUN_OUT" "mock transcript"
 }
 
+test_mh_cleanup_preview_and_execute() {
+    mh_env
+    mkdir -p "$TEST_TMP/fix"
+    mh_write_cleanup_mock "$MH_MOCK"
+    mh_git_dir "$TEST_TMP/wt-dispatch"
+    local rec="$MH_STATE/dispatch/records/d1.json"
+    mh_write_dispatch_record "$rec" t1 "$TEST_TMP/wt-dispatch" done false '2026-01-01T00:00:00Z' mh-demo
+    printf '[\n%s\n]\n' "$(mh_cleanup_wt_json mh-demo "$TEST_TMP/wt-dispatch" mh-demo 1700000000000 false feature/demo)" > "$TEST_TMP/fix/worktrees.json"
+    printf '[]\n' > "$TEST_TMP/fix/terminals.json"
+    printf '[]\n' > "$TEST_TMP/fix/agents.json"
+
+    run_tool multi_host cleanup
+    assert_exit "cleanup preview exit" 0 "$RUN_EXIT"
+    assert_json_eq "cleanup preview dry run" "dryRun" "true"
+    assert_json_eq "cleanup preview tracked" "tracked" "1"
+    assert_json_eq "cleanup preview would clean" "counts.wouldClean" "1"
+    assert_json_eq "cleanup preview status" "results[0].status" "would_clean"
+    assert_not_contains "preview must not remove" "$(cat "$TEST_TMP/fix/calls.log")" "worktree rm"
+
+    run_tool multi_host cleanup --execute
+    assert_exit "cleanup execute exit" 0 "$RUN_EXIT"
+    assert_json_eq "cleanup execute dry run" "dryRun" "false"
+    assert_json_eq "cleanup execute cleaned count" "counts.cleaned" "1"
+    assert_json_eq "cleanup execute result status" "results[0].status" "cleaned"
+    assert_json_eq "cleanup record status" "cleanup.status" "cleaned" "$rec"
+    assert_json_eq "cleanup branch preserved" "cleanup.branchPreserved" "true" "$rec"
+    assert_json_eq "cleanup worktree removed flag" "cleanup.worktreeRemoved" "true" "$rec"
+    _calls=$(cat "$TEST_TMP/fix/calls.log")
+    assert_contains "cleanup calls worktree rm" "$_calls" "worktree rm --worktree path:"
+    assert_not_contains "cleanup never forces" "$_calls" "--force"
+    assert_not_contains "cleanup never deletes branch" "$_calls" "--delete-branch"
+
+    # Already-cleaned records are skipped on later runs.
+    run_tool multi_host cleanup
+    assert_exit "cleanup rerun exit" 0 "$RUN_EXIT"
+    assert_json_eq "cleanup rerun tracked zero" "tracked" "0"
+
+    # A failing removal returns exit 2 and leaves the record untracked for a retry.
+    mh_env
+    mkdir -p "$TEST_TMP/fix"
+    mh_write_cleanup_mock "$MH_MOCK"
+    mh_git_dir "$TEST_TMP/wt-fail"
+    rec="$MH_STATE/dispatch/records/f1.json"
+    mh_write_dispatch_record "$rec" f1 "$TEST_TMP/wt-fail" done false '2026-01-01T00:00:00Z' mh-fail
+    printf '[\n%s\n]\n' "$(mh_cleanup_wt_json mh-fail "$TEST_TMP/wt-fail" mh-fail 1700000000000 false feature/fail)" > "$TEST_TMP/fix/worktrees.json"
+    printf '[]\n' > "$TEST_TMP/fix/terminals.json"
+    printf '[]\n' > "$TEST_TMP/fix/agents.json"
+    : > "$TEST_TMP/fix/rm-fail"
+    run_tool multi_host cleanup --execute
+    assert_exit "cleanup failed removal exit" 2 "$RUN_EXIT"
+    assert_json_eq "cleanup failed ok" "ok" "false"
+    assert_json_eq "cleanup failed count" "counts.failed" "1"
+    assert_json_eq "cleanup failed reason" "results[0].reason" "worktree_remove_failed"
+    assert_not_contains "failed cleanup record not updated" "$(cat "$rec")" '"cleanup"'
+}
+
+test_mh_cleanup_gates() {
+    mh_env
+    mkdir -p "$TEST_TMP/fix"
+    mh_write_cleanup_mock "$MH_MOCK"
+    for _n in recent blocked keep dirty pinned live-term live-agent happy user-untracked; do
+        mh_git_dir "$TEST_TMP/wt-$_n"
+    done
+    printf 'dirty\n' > "$TEST_TMP/wt-dirty/dirty.txt"
+
+    local old='2026-01-01T00:00:00Z'
+    local future='2099-01-01T00:00:00Z'
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/01-recent.json" r1 "$TEST_TMP/wt-recent" done false "$future" mh-recent
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/02-blocked.json" r2 "$TEST_TMP/wt-blocked" blocked false "$old" mh-blocked
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/03-keep.json" r3 "$TEST_TMP/wt-keep" done true "$old" mh-keep
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/04-dirty.json" r4 "$TEST_TMP/wt-dirty" done false "$old" mh-dirty
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/05-pinned.json" r5 "$TEST_TMP/wt-pinned" done false "$old" mh-pinned
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/06-live-term.json" r6 "$TEST_TMP/wt-live-term" done false "$old" mh-live-term
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/07-live-agent.json" r7 "$TEST_TMP/wt-live-agent" done false "$old" mh-live-agent
+    mh_write_dispatch_record "$MH_STATE/dispatch/records/08-happy.json" r8 "$TEST_TMP/wt-happy" done false "$old" mh-happy
+
+    cat > "$TEST_TMP/fix/worktrees.json" <<EOF
+[
+$(mh_cleanup_wt_json mh-recent "$TEST_TMP/wt-recent" mh-recent 4102444800000 false feature/recent),
+$(mh_cleanup_wt_json mh-blocked "$TEST_TMP/wt-blocked" mh-blocked 1700000000000 false feature/blocked),
+$(mh_cleanup_wt_json mh-keep "$TEST_TMP/wt-keep" mh-keep 1700000000000 false feature/keep),
+$(mh_cleanup_wt_json mh-dirty "$TEST_TMP/wt-dirty" mh-dirty 1700000000000 false feature/dirty),
+$(mh_cleanup_wt_json mh-pinned "$TEST_TMP/wt-pinned" mh-pinned 1700000000000 true feature/pinned),
+$(mh_cleanup_wt_json mh-live-term "$TEST_TMP/wt-live-term" mh-live-term 1700000000000 false feature/live-term),
+$(mh_cleanup_wt_json mh-live-agent "$TEST_TMP/wt-live-agent" mh-live-agent 1700000000000 false feature/live-agent),
+$(mh_cleanup_wt_json mh-happy "$TEST_TMP/wt-happy" mh-happy 1700000000000 false feature/happy),
+$(mh_cleanup_wt_json mh-user "$TEST_TMP/wt-user-untracked" mh-user 1700000000000 false feature/user)
+]
+EOF
+    _wt_live=$(mh_win_slash "$TEST_TMP/wt-live-term")
+    printf '[{"handle":"term-live-1","verdict":"live","worktreePath":"%s","tabId":"tab-live","leafId":"leaf-1","lastOutputAt":1700000000000}]\n' "$_wt_live" > "$TEST_TMP/fix/terminals.json"
+    _wt_agent=$(mh_win_slash "$TEST_TMP/wt-live-agent")
+    printf '[{"orcaSessionId":"sess-live","state":"working","mainAgentState":"working","workspace":"%s","worktreeId":"repo::%s","paneKey":"tab-x:leaf-x","updatedAt":1700000000000}]\n' "$_wt_agent" "$_wt_agent" > "$TEST_TMP/fix/agents.json"
+
+    run_tool multi_host cleanup
+    assert_exit "cleanup gates exit" 0 "$RUN_EXIT"
+    assert_json_eq "cleanup gates tracked" "tracked" "8"
+    assert_json_eq "cleanup gates would clean" "counts.wouldClean" "1"
+    assert_json_eq "cleanup gates kept" "counts.kept" "7"
+    assert_json_eq "recent kept reason" "results[0].reason" "active_recently"
+    assert_json_eq "blocked kept reason" "results[1].reason" "owner_blocked"
+    assert_json_eq "keep flag reason" "results[2].reason" "user_keep_requested"
+    assert_json_eq "dirty kept reason" "results[3].reason" "worktree_dirty"
+    assert_json_eq "pinned kept reason" "results[4].reason" "worktree_pinned"
+    assert_json_eq "live terminal kept reason" "results[5].reason" "other_live_terminal"
+    assert_json_eq "live agent kept reason" "results[6].reason" "agent_working"
+    assert_json_eq "happy eligible" "results[7].status" "would_clean"
+    assert_not_contains "untracked orca worktree ignored" "$RUN_OUT" "wt-user-untracked"
+    assert_not_contains "gates preview no remove" "$(cat "$TEST_TMP/fix/calls.log")" "worktree rm"
+}
+
+test_mh_cleanup_handoff_and_batch() {
+    mh_env
+    mkdir -p "$TEST_TMP/fix"
+    mh_write_cleanup_mock "$MH_MOCK"
+    mh_git_dir "$TEST_TMP/wt-handoff"
+    mh_git_dir "$TEST_TMP/wt-handoff-wait"
+    mh_git_dir "$TEST_TMP/wt-batch"
+    mh_git_dir "$TEST_TMP/wt-batch-busy"
+    local old='2026-01-01T00:00:00Z'
+    _wt_h=$(mh_win_slash "$TEST_TMP/wt-handoff")
+    _wt_hw=$(mh_win_slash "$TEST_TMP/wt-handoff-wait")
+    mkdir -p "$MH_STATE/handoff/records" "$MH_STATE/batch"
+    cat > "$MH_STATE/handoff/records/demo.json" <<EOF
+{"slug":"demo","status":"acked","targetHost":"mock-remote","targetId":"env-mock-1","targetEnv":"mock-remote","projectId":"git:mock.example/demo/repo","branch":"refs/heads/handoff/demo","worktreeName":"handoff-demo","worktreePath":"$_wt_h","remoteBranch":"refs/heads/handoff/demo","termHandle":"term-h1","messageId":"msg-h1","ackedAt":"$old","createdAt":"$old","updatedAt":"$old"}
+EOF
+    cat > "$MH_STATE/handoff/records/demo-wait.json" <<EOF
+{"slug":"demo-wait","status":"needs_attention","targetHost":"mock-remote","targetId":"env-mock-1","targetEnv":"mock-remote","projectId":"git:mock.example/demo/repo","branch":"refs/heads/handoff/demo-wait","worktreeName":"handoff-demo-wait","worktreePath":"$_wt_hw","termHandle":"term-h2","messageId":"msg-h2","createdAt":"$old","updatedAt":"$old"}
+EOF
+    _wt_h0=$(mh_cleanup_wt_json h "$TEST_TMP/wt-handoff" handoff-demo 1700000000000 false handoff/demo)
+    _wt_h1=$(mh_cleanup_wt_json hw "$TEST_TMP/wt-handoff-wait" handoff-demo-wait 1700000000000 false handoff/demo-wait)
+    _wt_b0=$(mh_cleanup_wt_json b "$TEST_TMP/wt-batch" mh-batch-t1-abc123 1700000000000 false feature/batch-t1)
+    _wt_b1=$(mh_cleanup_wt_json b2 "$TEST_TMP/wt-batch-busy" mh-batch-t4-def456 1700000000000 false feature/batch-t4)
+    printf '[\n%s,\n%s,\n%s,\n%s\n]\n' "$_wt_h0" "$_wt_h1" "$_wt_b0" "$_wt_b1" > "$TEST_TMP/fix/worktrees.json"
+    printf '[{"handle":"term-h1","verdict":"exited","worktreePath":"%s","tabId":"tab-h","leafId":"leaf-1","lastOutputAt":1700000000000},{"handle":"term-h2","verdict":"exited","worktreePath":"%s","tabId":"tab-h","leafId":"leaf-2","lastOutputAt":1700000000000}]\n' "$_wt_h" "$_wt_hw" > "$TEST_TMP/fix/terminals.json"
+    printf '[]\n' > "$TEST_TMP/fix/agents.json"
+    printf '[{"dispatchId":"disp-1","state":"succeeded"},{"dispatchId":"disp-3","state":"running"}]\n' > "$TEST_TMP/fix/workers.json"
+
+    cat > "$MH_STATE/batch/run123.json" <<EOF
+{"runId":"run123","objective":"demo","createdAt":"$old","updatedAt":"$old","tasks":[
+{"id":"t1","title":"one","targetHost":"local-fake","targetId":"local","targetEnv":"","dispatchId":"disp-1","worktreeName":"mh-batch-t1-abc123","status":"completed","launchedAt":"$old"},
+{"id":"t3","title":"three","targetHost":"local-fake","targetId":"local","targetEnv":"","dispatchId":"disp-2","status":"completed","launchedAt":"$old"},
+{"id":"t4","title":"four","targetHost":"local-fake","targetId":"local","targetEnv":"","dispatchId":"disp-3","worktreeName":"mh-batch-t4-def456","status":"completed","launchedAt":"$old"}
+]}
+EOF
+
+    run_tool multi_host cleanup
+    assert_exit "cleanup handoff/batch preview exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff batch preview tracked" "tracked" "5"
+    assert_json_eq "handoff batch preview would clean" "counts.wouldClean" "2"
+    assert_json_eq "handoff batch preview kept" "counts.kept" "3"
+    assert_contains "handoff unacked kept" "$RUN_OUT" "owner_status_needs_attention"
+    assert_contains "batch missing worktree name kept" "$RUN_OUT" "worktree_untracked"
+    assert_contains "batch unsettled worker kept" "$RUN_OUT" "worker_not_settled"
+    assert_not_contains "batch preview no worker release" "$(cat "$TEST_TMP/fix/calls.log")" "worker-release"
+    assert_not_contains "preview no terminal close command" "$(cat "$TEST_TMP/fix/calls.log")" "terminal close --environment mock-remote --terminal term-h1"
+
+    run_tool multi_host cleanup --execute
+    assert_exit "cleanup handoff/batch execute exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff batch execute cleaned" "counts.cleaned" "2"
+    assert_json_eq "handoff record cleanup status" "cleanup.status" "cleaned" "$MH_STATE/handoff/records/demo.json"
+    assert_not_contains "unacked handoff untouched" "$(cat "$MH_STATE/handoff/records/demo-wait.json")" '"cleanup"'
+    assert_json_eq "batch cleaned task" "tasks[0].cleanup.status" "cleaned" "$MH_STATE/batch/run123.json"
+    assert_json_missing "batch untracked task untouched" "tasks[1].cleanup" "$MH_STATE/batch/run123.json"
+    assert_json_missing "batch busy task untouched" "tasks[2].cleanup" "$MH_STATE/batch/run123.json"
+    _calls=$(cat "$TEST_TMP/fix/calls.log")
+    assert_contains "handoff terminal close without tab" "$_calls" "terminal close --environment mock-remote --terminal term-h1 --json"
+    assert_not_contains "handoff sibling tab not closed wholesale" "$_calls" "term-h1 --tab"
+    assert_contains "batch worker release called" "$_calls" "orchestration worker-release --dispatch disp-1 --json"
+    assert_contains "remote worktree rm called" "$_calls" "worktree rm --environment mock-remote --worktree path:"
+}
+
+test_mh_cleanup_auto_after_execute() {
+    mh_env
+    mkdir -p "$TEST_TMP/fix"
+    mh_write_cleanup_mock "$MH_MOCK"
+    mh_init_repo
+    mh_git_dir "$TEST_TMP/wt-auto"
+    local rec="$MH_STATE/dispatch/records/auto.json"
+    mh_write_dispatch_record "$rec" auto "$TEST_TMP/wt-auto" done false '2026-01-01T00:00:00Z' mh-auto
+    printf '[\n%s\n]\n' "$(mh_cleanup_wt_json auto "$TEST_TMP/wt-auto" mh-auto 1700000000000 false feature/auto)" > "$TEST_TMP/fix/worktrees.json"
+    printf '[]\n' > "$TEST_TMP/fix/terminals.json"
+    printf '[]\n' > "$TEST_TMP/fix/agents.json"
+    cat > "$TEST_TMP/tasks-big.json" <<'EOF'
+{"tasks":[{"id":"big","command":"echo huge","estimateMiB":30000}]}
+EOF
+    mh_write_probe "$MH_PROBE"
+
+    run_tool multi_host dispatch --repo "$MH_REPO" --project git:mock.example/demo/repo --tasks-file "$TEST_TMP/tasks-big.json" --probe-file "$MH_PROBE" --execute --wait-sec 0 --poll-ms 500
+    assert_exit "dispatch no eligible execute exit" 5 "$RUN_EXIT"
+    assert_json_eq "dispatch execute not dry run" "dryRun" "false"
+    assert_json_eq "auto cleanup ok" "autoCleanup.ok" "true"
+    assert_json_eq "auto cleanup cleaned count" "autoCleanup.counts.cleaned" "1"
+    assert_json_eq "auto cleanup record flag" "cleanup.auto" "true" "$rec"
+    assert_contains "auto cleanup did remove" "$(cat "$TEST_TMP/fix/calls.log")" "worktree rm --worktree path:"
+
+    # --no-auto-cleanup suppresses the post-command sweep.
+    mh_write_dispatch_record "$rec" auto "$TEST_TMP/wt-auto" done false '2026-01-01T00:00:00Z' mh-auto
+    run_tool multi_host dispatch --repo "$MH_REPO" --project git:mock.example/demo/repo --tasks-file "$TEST_TMP/tasks-big.json" --probe-file "$MH_PROBE" --execute --wait-sec 0 --poll-ms 500 --no-auto-cleanup
+    assert_exit "dispatch no auto cleanup exit" 5 "$RUN_EXIT"
+    assert_not_contains "auto cleanup block omitted" "$RUN_OUT" "autoCleanup"
+    assert_not_contains "record untouched with no auto cleanup" "$(cat "$rec")" '"cleanup"'
+}
+
 if [ "${CURRENT_VARIANT:-}" = "ps1" ] || [ "${CURRENT_VARIANT:-}" = "cmd" ]; then
     begin_suite multi_host
     run_test version_help_errors test_mh_version_help_and_errors
@@ -492,6 +801,10 @@ if [ "${CURRENT_VARIANT:-}" = "ps1" ] || [ "${CURRENT_VARIANT:-}" = "cmd" ]; the
     run_test handoff_plan_batch test_mh_handoff_plan_dirty_scan_and_batch
     run_test batch_plan_conflicts test_mh_batch_plan_conflicts_and_cycles
     run_test sessions_listing test_mh_sessions_listing
+    run_test cleanup_preview_execute test_mh_cleanup_preview_and_execute
+    run_test cleanup_gates test_mh_cleanup_gates
+    run_test cleanup_handoff_batch test_mh_cleanup_handoff_and_batch
+    run_test cleanup_auto test_mh_cleanup_auto_after_execute
     end_suite
 else
     begin_suite multi_host

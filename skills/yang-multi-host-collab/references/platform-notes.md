@@ -47,12 +47,31 @@ orca orchestration task-create --spec-file <path> [--task-title <t>] [--deps <js
 orca orchestration task-list --run <runId> [--ready] --json
 orca orchestration worker-start --task <taskId> --run <runId> --worktree new-top-level --repo <id:repoId|name:displayName>
   --agent claude [--on <env>] [--base-branch <ref>] [--model <m>] [--effort <e>] --json
-orca orchestration worker-list [--run <runId>] [--include-remote] --json
+orca orchestration worker-list [--run <runId>] [--include-remote] --limit 100 --json
+orca orchestration worker-show --dispatch <dispatchId> --json
+orca orchestration worker-release --dispatch <dispatchId> --json
+orca worktree list [--environment <env>] --json
+orca terminal list [--environment <env>] [--worktree <selector>] [--limit <N>] --json
+orca agent list [--environment <env>] --json
+orca terminal close [--environment <env>] --terminal <handle> [--tab] --json
+orca worktree rm [--environment <env>] --worktree path:<abs> [--force] [--delete-branch] --json
 ```
 
 - Windows 下不要通过含多行/反引号/引号的 `--prompt` 传正文；`--prompt` 只用于单行 bootstrap，正文一律 `--body-file`。
 - 终端命令文本用 `powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand <base64 UTF-16LE>` 传给 Orca terminal create；payload 通过短分块标记回传：每块 48 字符 base64 的 `MH_CHUNK:<chunk>`，最后 `MH_DONE:ok`，由 `Read-MhPayloadFromTail` 重组。不要把长 JSON 直接打印到终端后从 tail 逐行 `ConvertFrom-Json`。
 - 本地 Git 操作由脚本直接运行 `git -C <repo> ...`，设置 `GIT_TERMINAL_PROMPT=0`；远端操作经 `Invoke-MhHostPayload`（Orca terminal + payload）执行。曾观察到刚推完新分支后立刻远端 `git fetch` 偶发 exit 1，约 3 秒后成功；因此远端 fetch 有 1s/2s/3s 退避重试。若 Gitea 长时间不可达（curl 28/timeout），重试仍会失败，按错误上报。
+
+## 清理相关（`cleanup`）的 Orca 形态与边界
+
+只读探针（2026-12-27/28，未实际删除任何用户资源）确认：
+
+- `orca worktree list --json` 条目含 `id`、`path`、`branch`、`isMainWorktree`、`isPinned`、`isArchived`、`displayName`、`workspaceStatus`、`lastActivityAt`（epoch 毫秒）等，**没有**独立 `name` 字段。匹配清理对象时：dispatch/handoff 用规范化绝对路径精确匹配；batch 用登记的唯一 `worktreeName` 匹配 `displayName` 或路径末端目录名，多个命中即 `worktree_ambiguous` 保留。当时本机 43 个、远端 7 个 worktree；本机存在用户自建 worktree，名称可能含通用词（不能按名字模糊清理）。
+- `orca terminal list --environment <env> --json` 条目含 `handle`、`orphaned`、`worktreePath`、`tabId`、`leafId`、`connected`、`writable`、`lastOutputAt`、`verdict`；`verdict` 见过 `live` / `exited`（另有 `unverifiable` 可能）。清理把 `unverifiable` 或未知一律当 live 保守保留。
+- `orca terminal close --terminal <handle> --tab` 只有在同一个 tab 内其它终端都已结束（或不存在）时才关闭整个 tab；否则会以 `terminal_tab_live` 拒绝且不关闭任何终端。因此清理先看同 tab 是否还有其它终端，有则只用 `--terminal <handle>`，不传 `--tab`。清理**从不**调用 `orca terminal close --worktree <selector> --all`（会关闭该工作树下所有终端，不限于本技能记录的）。
+- `orca agent list [--environment <env>] --json` 条目含 `orcaSessionId`、`state`、`mainAgentState`、`worktreeId`（形如 `<repoId>::<path>`）、`workspace`、`hostId`、`paneKey`（`<tabId>:<leafId>`）、`terminalHandle`（本机 1.4.323 有；远端 1.4.322 可能没有，但 `paneKey` 能与 terminal 的 `tabId`/`leafId` 对应）。清理只把状态为 `done`（或空）的关联 agent 视作已结束；任何其它状态保留。
+- `orca orchestration worker-list --include-remote --limit 100 --json` 返回 remote worker 的简略信息（`dispatchId`、`taskId`、`state`、`host` 等，无终端）；`worker-show --dispatch <id>` 可补状态。清理只接受 `succeeded` / `failed` 为 settled；`worker-release` 是幂等的收尾命令，返回 `retained` / `released` / `release_pending` / `already_released` / `release_unknown`，只有 `release_unknown` 等错误会退出 1；释放后重新拉终端列表确认该 worktree 无 live 终端，再删除 worktree。
+- `orca worktree rm --worktree path:<abs>` 不带 `--force` 时先做 Git 检查并停止该工作树的终端/agent，无法证明已退出会拒绝；工作树有未提交/未跟踪改动（忽略文件不算）也会拒绝。清理**只使用**不带 `--force`、不带 `--delete-branch` 的形式；分支始终保留。`orca workspace cleanup rules/preview/run/report` 是存在的全局主机规则能力，会涉及用户自己的 worktree，本技能**不调用**。
+- 实际清理执行（`cleanup --execute` 及自动清理）目前由离线 mock 测试覆盖（ps1/cmd 各 13 条用例，共新增 4 条 cleanup 用例）；尚未在真实 Orca 上执行过一次带删除的清理（只读探针确认宿主字段与行为，未触发删除）。
 
 ## Argus 接入
 
@@ -85,7 +104,8 @@ orca orchestration worker-list [--run <runId>] [--include-remote] --json
 - Argus 本机 stdio 概览、远端经由 Orca 终端 stdio（文件重定向方案）、远端新 Claude 窗口中调用 Argus MCP（`get_overview` 返回可用内存/CPU）；
 - 远端 PowerShell 终端执行 cargo 编译/测试、读回结果与清理（含一次完整 `dispatch --execute --require-config` 成功与校准入库）；
 - 手工 Handoff 回执：必须内嵌明确 `orchestration reply` 步骤，否则只终端打印并 `check --wait` 超时；带步骤时可收到 ACK；
-- 离线测试覆盖本脚本的 CLI/route/guard/preflight/dispatch plan/batch plan/handoff plan/sessions/calibration 及平台 stub（见 `tests/suites/multi_host.sh`）。
+- 离线测试覆盖本脚本的 CLI/route/guard/preflight/dispatch plan/batch plan/handoff plan/sessions/calibration/cleanup 预览与执行闸门/自动清理及平台 stub（见 `tests/suites/multi_host.sh`）；
+- 清理相关的 Orca 只读探针：`worktree list`、`terminal list`、`agent list`、`worker-list/show` 字段；`cleanup --execute` 的真实删除操作尚未在真机执行（仅 mock 覆盖）。
 
 未自动覆盖 / 边界：
 

@@ -21,6 +21,7 @@
 | 「这几台 Windows 开发机谁有空跑测试」「按 Argus 资源把 cargo test / 编译脚本分发出去」 | `yang-multi-host-collab`（`dispatch` / `status`） |
 | 「我要关机，把这边的任务交给另一台机器的新窗口继续」「跨机交接怎么确认对方收到」 | `yang-multi-host-collab`（`handoff` / `sessions`） |
 | 「多个需求有依赖、文件可能冲突，分批分到多台电脑跑」 | `yang-multi-host-collab`（`batch`） |
+| 「把之前多机协同留下的 worktree 和会话窗口清一下」「只清本技能创建且没人在用的，分支别删」 | `yang-multi-host-collab`（`cleanup`，默认预览与自动清理） |
 | 「master 能不能自动推」「部署前要停一下确认」「临时分支能不能自动删」 | `yang-multi-host-collab`（`guard` 与 Git 护栏） |
 
 ## 技能列表
@@ -68,20 +69,21 @@
 
 ### `yang-multi-host-collab`
 
-多台已通过 Orca 配对的 Windows 开发机之间的资源感知任务分发、跨机 Handoff、批量编排与 Git 自动化护栏（第一期仅 Windows；macOS/Linux 入口只返回 `platform_unsupported`）。核心内容：
+多台已通过 Orca 配对的 Windows 开发机之间的资源感知任务分发、跨机 Handoff、批量编排、登记资源清理与 Git 自动化护栏（第一期仅 Windows；macOS/Linux 入口只返回 `platform_unsupported`）。核心内容：
 
 - **路由与环境预检**：`route` 按“确认类（push master/部署/发布）→ 批量 → 需推理 → 已知纯命令 → 未知”给出分类，不把任何任务判成“本机专属”；远端视为完整等价开发环境。`preflight` 检查仓库/工作树、按生态检查工具链（缺失阻塞 `toolchain_missing`，不擅自安装）、检查 `config.toml`（已有保留；`--require-config` 时仅可按模板自建到远端临时工作树并记录 `sourceTemplate`/`sha256`，不提交）、检查声明依赖（真实敏感文件缺失只输出 `sensitive_file_missing` 并通知用户，不自动复制，其余任务继续）。
 - **能力一 · 资源调度分发（`status` / `dispatch`）**：资源状态来自 Argus（`argus.exe --mcp` stdio，本机直连、远端经 Orca 终端；不可用回退 `orca diagnostics memory` 并标注 `source` 与 `warning`，不把诊断当心跳）。估算先查仓外校准库（repo+command+toolchain），否则规则默认；门槛 `availableMiB ≥ 估算 + reserve_mib`、`diskFreeMiB ≥ target 估算 + disk_reserve_mib`、每主机重型槽位 `< max_heavy_per_host`（默认 1）。默认只出 plan；`--execute` 才建远端 worktree、经 Orca 终端执行 PowerShell 作业（零 LLM token），记录退出码/耗时/进程峰值/最小空闲/target 大小，成功写校准并清理，失败/阻塞保留现场并报告。读回采用短 `MH_CHUNK` 分块协议，避免 Orca 终端长行折行。
 - **能力二 · 跨机 Handoff（`handoff` / `sessions`）**：默认 `--plan`；执行时在非保护 `handoff/*` 分支生成通过过滤的 WIP 提交（阻塞 `.env`、私钥、凭据文件、>5MiB 与敏感内容）并自动 push；远端 fetch 后创建 worktree（实际分支可能带前缀）、预检、用 `orca agent launch --surface terminal` 启动独立 Claude（不是本机 Run 托管的 worker，关机不影响它）；就绪后以 `--body-file` 发送包含强制回执协议的简报（远端先 `orchestration check --terminal <handle>` 取消息 id，再 `orchestration reply`；否则只在终端打印、发送方超时退出 6），发送方核对 ACK 后才记 `acked`；批量交接用 `--batch-file` 逐项独立回执，支持 `sessions` 只读枚举/读取本机活跃 Orca 会话。
-- **能力三 · 批量编排（`batch`）**：`tasks-file` 拆解为 DAG，默认只 plan；自动发现文件重叠并把后者串行化、Kahn 拓扑排序、报告未知依赖/环；`--execute` 才调用 `orca orchestration run-create`、`task-create --deps --run`，按依赖用 `worker-start --on <目标环境>` 启动（默认最多 4 个并发），`task-list` 轮询并以退出码区分失败/超时/阻塞；可 `--resume --run-id`。提醒：Run/协调器仍在本机 Orca，关机离场必须走 handoff，不能用批量编排。
+- **能力三 · 批量编排（`batch`）**：`tasks-file` 拆解为 DAG，默认只 plan；自动发现文件重叠并把后者串行化、Kahn 拓扑排序、报告未知依赖/环；`--execute` 才调用 `orca orchestration run-create`、`task-create --deps --run`，按依赖用 `worker-start --on <目标环境>` 启动（默认最多 4 个并发，并持久化 `worktreeName` 与 `dispatchId` 供清理匹配），`task-list` 轮询并以退出码区分失败/超时/阻塞；可 `--resume --run-id`。提醒：Run/协调器仍在本机 Orca，关机离场必须走 handoff，不能用批量编排。
+- **清理登记资源（`cleanup`）**：只扫描技能在仓外登记的 `dispatch/records`、`handoff/records` 与 `batch/*.json` 任务，不扫描用户自己创建的 worktree，不调用 Orca 全局 `workspace cleanup`，**不删除分支**。默认只读预览，`--execute` 才执行；默认空闲阈值 `cleanup_idle_min=30` 分钟（`--older-than-min` 可覆盖），且需通过归属状态（handoff 仅 `acked`；dispatch 非 `blocked`/`keepRequested`；batch 非 `blocked` 且有 `worktreeName`）、关联 agent 全部 `done`、无 live/未知终端、批量 worker 已 settled 并完成 `worker-release`、worktree 非 main/pinned、Git 工作树干净等全部安全闸门。执行顺序：批量先 `orchestration worker-release` → 关闭登记的 handoff 终端（仅同 tab 无其它终端时 `--tab`）→ `orca worktree rm`（不带 `--force`、不带 `--delete-branch`）；失败保留并退出 2，成功/已不存在回写记录幂等跳过。`cleanup_auto=true`（默认）在非预览 `dispatch`/`handoff`/`batch` 完成后自动清理符合条件旧资源并输出 `autoCleanup`，`--no-auto-cleanup` 可跳过、自动清理失败不影响主命令退出码。
 - **Git 护栏（`guard`）**：master 仅允许自动本地 commit/merge；push master 与任何部署/发布必须停下展示 diff/提交，当前轮明确确认后 `--confirm` 执行一次；master 的 force/reset/delete 永远拒绝（退出 12）。非 master 自动 create/commit/push/worktree，删除只允许自动化创建或已证明合并入 master 的分支（`--auto-created`/`--merged`），普通未合并分支保留并等确认。说明 Orca 分支前缀与 `worktree rm --delete-branch` 未合并时保留（需显式 `git branch -D` + `git push origin --delete`）；三层兜底：脚本护栏 + 本地 pre-push hook（建议配置）+ Gitea 服务端保护（强烈建议）。
-- **状态与边界**：全部队列/校准/交接记录/批量状态/配置在仓库外 `%LOCALAPPDATA%\yang-skill\multi-host\`（`YANG_MULTI_HOST_HOME` 可覆盖），不保存凭据、不把简报/日志写入仓库；默认只读/plan，实际执行需要明确授权；不新建 MCP。
+- **状态与边界**：全部队列/校准/调度记录/交接记录/批量状态/配置在仓库外 `%LOCALAPPDATA%\yang-skill\multi-host\`（`YANG_MULTI_HOST_HOME` 可覆盖），不保存凭据、不把简报/日志写入仓库；默认只读/plan，实际执行需要明确授权；不新建 MCP。清理只作用于本技能登记的资源，分支永远保留，用户自有 worktree 与 Orca 全局清理规则不触碰。
 
 按需加载的参考文件、脚本与资产：
 
-- `references/routing-and-preflight.md`、`dispatch.md`、`handoff.md`、`batch.md`、`git-guard.md`、`platform-notes.md` — 路由/预检、资源调度、交接回执、批量编排、护栏策略、实测平台事实。
+- `references/routing-and-preflight.md`、`dispatch.md`、`handoff.md`、`batch.md`、`cleanup.md`、`git-guard.md`、`platform-notes.md` — 路由/预检、资源调度、交接回执、批量编排、登记资源清理与自动清理闸门、护栏策略、实测平台事实。
 - `scripts/multi_host` 平台入口（`.ps1` / `.cmd` 为 Windows 实现与薄包装；`.core.sh` / `.mac.sh` / `.linux.sh` 本期返回 `platform_unsupported`，退出 2），零 Python/Perl/Node 依赖。
-- `evals/` — 8 条离线行为评测与 20 条触发边界查询夹具（尚未实测）。
+- `evals/` — 9 条离线行为评测与 22 条触发边界查询夹具（尚未实测）。
 - 设计页 `docs/multi-host-collab-design.html` — 离线可开的设计与流程图（含实测基线与排期）。
 
 ### `yang-change-notification`
@@ -178,7 +180,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh --help
 ```
 
 - `validate-skills --strict`（平台入口）：校验结构、frontmatter、本地 Markdown 链接、技能内 JSON 与插件清单一致性；`--strict` 把警告也视为失败。
-- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具、`yang-change-notification` 三个脚本、`yang-multi-host-collab` 的脚本与 mock Orca、`hooks/hooks.json` 及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue；多机协同测试使用临时 `YANG_MULTI_HOST_HOME` 与假 Orca（`YANG_ORCA_CLI`）/离线主机夹具，不触发真实推送、远端终端或 Argus。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）；macOS/Linux 只验证多机脚本的平台占位返回。`yang-multi-host-collab` 脚本一期只支持 Windows，`.mac.sh`/`.linux.sh` 返回 `platform_unsupported`。
+- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具、`yang-change-notification` 三个脚本、`yang-multi-host-collab` 的脚本与 mock Orca、`hooks/hooks.json` 及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue；多机协同测试使用临时 `YANG_MULTI_HOST_HOME` 与假 Orca（`YANG_ORCA_CLI`）/离线主机夹具，不触发真实推送、远端终端、删除或 Argus，并以 mock 覆盖 cleanup 预览/执行闸门/批量 worker-release/自动清理。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）；macOS/Linux 只验证多机脚本的平台占位返回。`yang-multi-host-collab` 脚本一期只支持 Windows，`.mac.sh`/`.linux.sh` 返回 `platform_unsupported`。
 - `gate_checks --self-test`（平台入口）：门禁参考函数的正反例自检（字面量扫描与剥离、`super::` 解析、SQL 迁移精确登记、违规身份棘轮等）。
 - `skill_feedback --help`（平台入口）：查看自反馈命令（`report` / `setup` / `flush` / `status` / `--dry-run`）；也可用 `status` 查看本地队列与授权状态，不会联网或写入目标项目。
 
@@ -228,7 +230,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh report --dry-
 - `evals/` 夹具尚未实测，在真实运行并记录结果前不得填写通过率或评分；业务澄清评测必须禁用真实资源，只把 `prompt` 交给执行者并分别做加载/不加载技能的对照。
 - `yang-business-clarification` 的文档、模板与夹具只使用虚构脱敏样例，不写真实业务案例、账号或生产链接；实际连接飞书需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿，外部写入须获本轮明确授权且默认不代填、不代验收。
 - `yang-change-notification` 同样只用虚构脱敏样例，不写入真实表链接、账号、令牌或聊天原文；私有状态与临时 payload/卡片只放仓库外目录；测试与 CI 禁止发送真实消息。插件 hook 配置在仓库根 `hooks/hooks.json`，不在技能校验扫描范围内，改动时由 `tests/suites/change_notification.sh` 校验路径、matcher、超时与脚本行为；hook 只提醒、不发送，且仅 Claude Code 生效。
-- `yang-multi-host-collab` 的场景数据与状态（队列、校准、Handoff 记录、批量状态、配置）只放仓库外 `YANG_MULTI_HOST_HOME`（默认 `%LOCALAPPDATA%\yang-skill\multi-host\`）；文档、评测与测试不使用真实主机名/IP、账号、密钥或生产链接，测试用 `mock.example` 与 mock Orca/离线主机夹具；真实执行前遵循 Git 护栏（master 仅本地 commit/merge 自动，push master、部署/发布等必须在用户当前轮确认后执行，禁止 master force/reset/delete）。
+- `yang-multi-host-collab` 的场景数据与状态（队列、校准、调度记录、Handoff 记录、批量状态、配置）只放仓库外 `YANG_MULTI_HOST_HOME`（默认 `%LOCALAPPDATA%\yang-skill\multi-host\`）；文档、评测与测试不使用真实主机名/IP、账号、密钥或生产链接，测试用 `mock.example` 与 mock Orca/离线主机夹具；真实执行前遵循 Git 护栏（master 仅本地 commit/merge 自动，push master、部署/发布等必须在用户当前轮确认后执行，禁止 master force/reset/delete）。`cleanup` 只清本技能登记且确认不再使用的 worktree 与会话窗口（默认空闲 30 分钟、`cleanup_auto` 默认开启），永远保留分支、不带 `--force`、不碰用户自建资源或 Orca 全局清理规则。
 
 ## 许可
 

@@ -39,11 +39,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
    只有通过 `orchestration reply` 发送，发起方才能收到；仅在终端里打印 `ACK ...` 不算回执。
 8. **本机等待回执**（`Wait-MhHandoffAck`）：循环调用 `orca orchestration check [--terminal <localHandle>] --wait --timeout-ms 8000 --json`，忽略 `heartbeat`，识别来自远端 handle 或符合 ACK 模式的消息；**注意消费语义**：`--peek` 只看不标记已读，普通 `check` 会消费并标记 handled。脚本/旁观者与主会话不要同时抢同一个邮箱；用户主会话若收到 Orca 提醒，可按提醒先消费查看。`localHandle` 来自 `--local-handle` 或 `$env:ORCA_TERMINAL_HANDLE`。
 9. **成功/超时**：
-   - 收到 ACK：`status=acked`、退出码 0、记录 `ackedAt`、`ack`、`stateFile`。远端工作树与独立 Claude 窗口保留，任务在远端继续；本机不要继续改同一分支以免冲突。
+   - 收到 ACK：`status=acked`、退出码 0、记录 `ackedAt`、`ack`、`stateFile`。远端工作树与独立 Claude 窗口先保留，任务在远端继续；本机不要继续改同一分支以免冲突。等窗口结束、空闲达到 `cleanup_idle_min`（默认 30 分钟）并通过全部安全闸门后，`cleanup` 可清掉该 worktree 与窗口（分支保留）；`cleanup_auto` 默认开启。
    - 超时（默认 120 秒）：`status=needs_attention`、退出码 6、记录 `ackTimedOut=true`、`ackViaTerminalOnly`、`terminalTail`（最近屏幕尾部）与 `lastCheckError`。若 `ackViaTerminalOnly=true`，说明远端很可能只在终端打印了 ACK（或仍没按协议 reply）；检查 `terminalTail`，向远端重发交接/回执指令，或人工在远端终端跟进。**收到回执前不要把交接报告成完成**。
    - 任何异常都写入 `status=error` 记录（含 error 详情）并抛错退出 2；未成功创建分支前失败不会留下可清理的远端工作树。
 
-记录字段（摘要）：`slug`、`status`（`worktree_created` / `agent_launched` / `sent` / `blocked` / `needs_attention` / `acked` / `error`）、`targetHost`、`targetId`、`projectId`、`branch`、`commit`、`wipCommit`、`dirtyFileCount`、`worktreePath`、`remoteBranch`、`termHandle`、`readySeen`、`messageId`、`briefPath`、`preflight`、`ack`、`ackedAt`、`ackTimedOut`、`ackViaTerminalOnly`、`stateFile`。
+记录字段（摘要）：`slug`、`status`（`worktree_created` / `agent_launched` / `sent` / `blocked` / `needs_attention` / `acked` / `error`）、`targetHost`、`targetId`、`targetEnv`、`projectId`、`branch`、`commit`、`wipCommit`、`dirtyFileCount`、`worktreePath`、`remoteBranch`、`termHandle`、`readySeen`、`messageId`、`briefPath`、`preflight`、`ack`、`ackedAt`、`ackTimedOut`、`ackViaTerminalOnly`、`stateFile`、`cleanup`（清理成功后回写）。
 
 ## 简报（brief）建议内容
 
@@ -68,4 +68,4 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
 - 2026-12-26 在 Windows 配对环境中手工验证过：`orca agent launch --surface terminal` 返回 `term_...`；`orca orchestration send --on <env> --to <term_...> --type handoff --body-file ...` 可送达；若简报没有明确 `orchestration reply` 步骤（即缺少"先 `check` 取消息 id 再 `reply`"的指令），远端只会在终端屏幕回答，发起方 `check --wait` 收不到回执并超时——这就是必须在简报内嵌回执协议的原因。第二次带明确回执步骤的发送可从本机 `check` 收到 ACK。
 - 远端新 Claude 窗口也可使用 Argus MCP 读取本机资源（实测 `get_overview` 返回可用内存/CPU）；远端并不依赖本机安装的 yang-skill 技能目录来读取简报中的回执指令。
 - 脚本实机端到端（`handoff` 非 plan）在推送 `handoff/*` 分支后曾遇到 Gitea 短暂拒绝远端 `git fetch`（`New-MhRemoteWorktree` 已改为 4 次退避重试）；遇到网络类失败按返回的 `error` 与 `stateFile` 上报，不要谎称已交接。离线测试覆盖了分支规划、脏树阻塞、批量计划与参数校验；未覆盖真实远端消息发送的测试不写通过结论。
-- 清除测试产生的交接工作树/分支时必须遵循 [git-guard.md](git-guard.md)：`orca worktree rm --force --delete-branch` 对未合并分支会保留分支（`branchDeleted=false` / `branchDeleteOutcome=preserved`），需要另外显式确认后删除；不要自动删除用户的普通未合并分支。
+- 清除测试产生的交接工作树/窗口优先用 `cleanup`（仅处理已 `acked` 的已登记资源，保留分支，不带 `--force`），见 [cleanup.md](cleanup.md)；分支删除必须遵循 [git-guard.md](git-guard.md)：`orca worktree rm --force --delete-branch` 对未合并分支会保留分支（`branchDeleted=false` / `branchDeleteOutcome=preserved`），需要另外显式确认后删除；不要自动删除用户的普通未合并分支。

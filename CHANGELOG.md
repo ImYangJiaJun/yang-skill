@@ -2,6 +2,22 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.7.0] - 2026-12-28
+
+### Added
+
+- `yang-multi-host-collab` 新增 `cleanup` 命令（默认只读预览，`--execute` 才执行）：只清理本技能在仓外状态目录登记过、且确认已不再使用的远端 worktree 与会话窗口。扫描对象限于 `dispatch/records/*.json`（非 `blocked`、非 `keepRequested`）、`handoff/records/*.json`（仅 `status=acked`）与 `batch/*.json` 中带 `dispatchId` 和 `worktreeName` 的任务；不扫描用户自建 worktree，不调用 Orca 全局 `workspace cleanup` 规则，**分支始终保留**。支持 `--older-than-min <N>`；默认阈值为 30 分钟（`cleanup_idle_min`），预览有失败时仍退出 0、执行有 `failed` 退出 2，`kept` 不算失败。
+- 清理安全闸门：归属状态、列表读取失败即保留、worktree 精确路径/唯一名称匹配、拒绝 main/pinned/ambiguous、关联 agent 必须全部 `done`（或 `mainAgentState=done`）、同 worktree 无其它 live/未知终端、批量 worker 需 `succeeded`/`failed` 且先 `orca orchestration worker-release` 并重查无 live 终端、最新活动时间（取记录/worktree/terminal/agent 最大值）须超过阈值、Git 工作树必须干净（未提交/未跟踪即保留；忽略文件不算脏）。原因码包括 `owner_status_*`、`owner_blocked`、`user_keep_requested`、`worktree_untracked`、`worktree_dirty`、`agent_*`、`worker_not_settled`、`active_recently` 等。
+- 清理执行顺序：批量 worker 先 `orchestration worker-release`；再关闭本技能记录的 handoff 终端（仅当同 tab 无其它终端时加 `--tab`，否则只 `--terminal`）；最后 `orca worktree rm --environment <env> --worktree path:<abs> --json`（**不带 `--force`、不带 `--delete-branch`**）。失败保存现场不改记录；`--execute` 成功或资源已不存在后回写 `cleanup` 字段（`cleaned` / `already_absent`），重复执行幂等跳过；分支不删除。
+- 状态登记补齐：`dispatch --execute` 在建远端 worktree 后写 `dispatch/records/*.json`（含 kept/失败/阻塞状态），供后续清理识别；handoff 记录新增 `targetEnv`；批量任务为新 worktree 生成并持久化唯一 `worktreeName`（`worker-start --name`）与 `dispatchId` 供清理精确匹配。
+- 自动清理：新增配置 `cleanup_auto`（默认 `true`）与 `cleanup_idle_min`（默认 30）。非预览的 `dispatch` / `handoff` / `batch` 完成后自动清理已登记且通过全部闸门的旧资源，结果挂在输出 `autoCleanup`；plan/预览不触发；`--no-auto-cleanup` 可跳过本次自动清理；自动清理失败不改变主命令退出码。
+- 参考资料新增 `references/cleanup.md`（清理命令、登记来源、闸门顺序、执行顺序、自动清理与输出示意）；`SKILL.md`、`README.md`、`CLAUDE.md`、`references/{dispatch,handoff,batch,platform-notes}.md`、设计页 `docs/multi-host-collab-design.html` 同步补充 cleanup 章节与边界；evals 新增 cleanup 行为用例（`evals.json` 共 9 条）与 2 条触发边界查询（`trigger_queries.json` 共 22 条），均未实测。
+- 测试：`tests/suites/multi_host.sh` 新增 cleanup 离线 mock 与用例（预览/执行、保留分支、不 `--force`、幂等、失败退出 2、agent/terminal/worker/脏工作树/近期活动等闸门、handoff 与 batch 清理、dispatch 自动清理与 `--no-auto-cleanup`）；全量原生测试（native test runner）`429 passed, 0 failed`（ps1/cmd 各 13 项 `multi_host`，core/mac/linux 平台占位各 1 项）。
+
+### Changed
+
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：版本提升至 `1.7.0`，描述与关键词补充登记资源清理。
+
 ## [1.6.0] - 2026-12-27
 
 ### Added

@@ -103,8 +103,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
 
 ## 清理与恢复
 
-- 成功且未 `--keep-worktree`：脚本关闭作业终端并清理本次创建的远端 worktree；只有在满足 Git 护栏（自动化创建或已证明合并）时才删除远端分支。失败默认保留工作树。
-- 未自动清理现场时，用报告中的 `worktreePath` 人工处理：先确认无未提交内容，再按 [git-guard.md](git-guard.md) 的删除规则执行 `orca worktree rm --environment <env> --worktree path:<abs> --force --json` 与必要的 `git branch -D` / `git push origin --delete`。
+- 成功且未 `--keep-worktree`：脚本关闭作业终端并清理本次创建的远端 worktree；只有在满足 Git 护栏（自动化创建或已证明合并）时才删除远端分支，并在 dispatch 记录里写 `cleanup.removed=true`。失败/阻塞与 `--keep-worktree` 的登记记录保留；之后可用 `cleanup`（默认预览，`--execute` 才执行）在确认空闲/无 agent/无 live 终端/工作树干净后清掉登记工作树与窗口，**分支保留**，见 [cleanup.md](cleanup.md)。
+- 不要在未检查的情况下用 `--force` 清现场；若需人工排查，先看报告中的 `worktreePath` 与记录文件，确实已不再使用时优先用 `cleanup`。分支删除仍按 [git-guard.md](git-guard.md) 单独判断与显式执行。
 - 等待资源：未传 `--wait-sec` 时执行前最多等待 300 秒（`--wait-sec 0` 只尝试一次）；超时退出 5 并给出未执行任务列表。等待期间不要并发启动多个重型任务绕开槽位限制。
 - 不要用手写 worktree/终端命令替代脚本，除非是在排查脚本返回的现场；作业日志和结果文件只含命令输出与资源数值，不要写入密钥。
 
