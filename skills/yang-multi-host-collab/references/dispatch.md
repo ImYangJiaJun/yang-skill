@@ -12,7 +12,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
   --repo "<本地仓库路径>" --project "<远端项目名或 projectId>" --command "cargo test --locked" --execute --require-config
 ```
 
-常用选项：`--command <命令>` 或 `--tasks-file <json>`；`--repo`、`--project`、`--branch`、`--jobs`、`--timeout-sec`、`--require-config`、`--require-file`（可重复）、`--execute`、`--plan`、`--wait-sec`、`--poll-ms`、`--keep-worktree`、`--confirm`、`--probe-file`（仅离线计划/测试）。`--plan` 优先级高于 `--execute`。
+常用选项：`--command <命令>` 或 `--tasks-file <json>`；`--repo`、`--project`、`--branch`、`--jobs`、`--timeout-sec`、`--require-config`、`--require-file`（可重复）、`--execute`、`--plan`、`--wait-sec`、`--poll-ms`、`--keep-worktree`、`--confirm`、`--probe-file`（仅离线计划/测试）、`--local` / `--remote`（候选范围，互斥，默认两者都在资源池）。`--plan` 优先级高于 `--execute`。
 
 `--tasks-file` 结构：
 
@@ -58,14 +58,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
 }
 ```
 
-- 主机来自实时 `orca host list --json`（Windows 主机需要 `platform=win32`）与 `orca project setups`；本地主机名为 `local`，远端环境名为 Orca 返回的 `name`（也可用 host id）。项目必须已在目标主机 install/setup；否则原因 `project_missing`。
+- 主机来自实时 `orca host list --json`（Windows 主机需要 `platform=win32`）与 `orca project setups`；本地主机名为 `local`，远端环境名为 Orca 返回的 `name`（也可用 host id）。**资源池始终包含本机 `local` 条目**（由 `Get-MhLocalHostEntry` 用本机 Argus/回退读数构造；它不属于 `orca host list`，也不需要项目 setup 才能在本地项目上工作）。`orca host list` 失败时降级为本机可用并带 `inventoryWarnings=["orca_unavailable"]`；`--local` 只选本机，`--remote` 跳过本机（即使本机合规），二者同传退出 2。项目必须已在目标主机 install/setup；否则原因 `project_missing`（本机若有 `--repo` 路径则直接匹配）。
 - 每台主机资源来自 `Get-MhHostResources`：本机优先调用 Argus MCP（`argus.exe --mcp` stdio），远端通过 Orca 终端注入 PowerShell payload 调用 Argus（同一 `argus.exe --mcp`）；Argus 不可用/失败时回退 `orca diagnostics memory --environment <env> --json`，结果带 `warning` 与 `source`。`diskFreeMiB` 由 `Get-PSDrive` 获取（Argus `get_overview` 的 disks 字段没有剩余空间）。
 - 资源门槛（均可通过仓外 `config.json` 覆盖）：
   - `availableMiB >= estimateMiB + reserve_mib`（默认 3072）
   - `diskFreeMiB >= targetEstimateMiB + disk_reserve_mib`（默认 2048）
   - 该主机正在使用的重型槽位数 `< max_heavy_per_host`（默认 1）；槽位记录在 `$YANG_MULTI_HOST_HOME/slots/`，进程退出后旧槽位按过期时间清理。
   - 不满足原因写入 `reasons`：`project_missing`、`platform_unsupported`、`resource_unavailable`、`insufficient_memory`、`disk_unknown`、`insufficient_disk`、`slots_busy`。
-- 符合条件的主机按 `availableMiB - cpuPercent*0.5` 打分，取最高者。没有合格主机时 `eligible=false`、`status=no_eligible_host`；执行模式会输出 `exitCode=5`（或等待超时）。不要为了跑起来把门槛调低而不告知用户。
+- 选择顺序（`Select-MhDispatchHost`）：先过滤掉平台/项目/资源/槽位不合格的主机；当 `prefer_local=true`（默认）且本机合格时直接选本机；否则在合格主机中按 `availableMiB - cpuPercent*0.5` 打分取最高（handoff/coordinate 的偏好列表优先于分数）。没有合格主机时 `eligible=false`、`status=no_eligible_host`；执行模式会输出 `exitCode=5`（或等待超时）。不要为了跑起来把门槛调低而不告知用户。
 - `--probe-file <json>` 读取离线主机/资源/项目文件（结构可直接参考 `tests/suites/multi_host.sh` 的 `mh_write_probe`），用于离线计划与测试；真实执行请用实时 Orca/Argus，`--probe-file` 与 `--execute` 不要一起用。
 
 ## 执行流程（`--execute`）
@@ -101,9 +101,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\
 }
 ```
 
+### 本机执行路径（选中的是 `local`）
+
+- `Invoke-MhLocalDispatchExecution` 在选定本机时运行，不要求 Orca 可用，不创建远端 worktree、不 push 分支、不检查当前工作树是否干净（直接在 `--repo` 当前目录跑，用户需知道未提交改动会参与构建/测试）。
+- 仍先走本地 `Invoke-MhPreflight`（工具链、`--require-config` 测试配置模板自建、`--require-file`）；预检阻塞不执行。
+- 通过 `cmd.exe` 运行作业，日志/结果在 `$YANG_MULTI_HOST_HOME/jobs/`，仍做超时终止、进程峰值与主机空闲采样、写校准；记录写 `mode=local`、`host=local`、`envName=""`、`worktreePath=<仓库路径>`，`cleanup.removed=false` 且 `cleanup.reason=local_mode`。`cleanup` 不会清理 `mode=local` 记录（不会把用户仓库当 worktree 移除）。
+- 委派上下文中的 `dispatch` 强制仅本机（显式 `--remote` 退出 2 `delegated_loop_blocked`）；见 [passive-mode.md](passive-mode.md)。
+
 ## 清理与恢复
 
-- 成功且未 `--keep-worktree`：脚本关闭作业终端并清理本次创建的远端 worktree；只有在满足 Git 护栏（自动化创建或已证明合并）时才删除远端分支，并在 dispatch 记录里写 `cleanup.removed=true`。失败/阻塞与 `--keep-worktree` 的登记记录保留；之后可用 `cleanup`（默认预览，`--execute` 才执行）在确认空闲/无 agent/无 live 终端/工作树干净后清掉登记工作树与窗口，**分支保留**，见 [cleanup.md](cleanup.md)。
+- 成功且未 `--keep-worktree`：脚本关闭作业终端并清理本次创建的远端 worktree；只有在满足 Git 护栏（自动化创建或已证明合并）时才删除远端分支，并在 dispatch 记录里写 `cleanup.removed=true`。`mode=local` 记录跳过清理。失败/阻塞与 `--keep-worktree` 的登记记录保留；之后可用 `cleanup`（默认预览，`--execute` 才执行）在确认空闲/无 agent/无 live 终端/工作树干净后清掉登记工作树与窗口，**分支保留**，见 [cleanup.md](cleanup.md)。
 - 不要在未检查的情况下用 `--force` 清现场；若需人工排查，先看报告中的 `worktreePath` 与记录文件，确实已不再使用时优先用 `cleanup`。分支删除仍按 [git-guard.md](git-guard.md) 单独判断与显式执行。
 - 等待资源：未传 `--wait-sec` 时执行前最多等待 300 秒（`--wait-sec 0` 只尝试一次）；超时退出 5 并给出未执行任务列表。等待期间不要并发启动多个重型任务绕开槽位限制。
 - 不要用手写 worktree/终端命令替代脚本，除非是在排查脚本返回的现场；作业日志和结果文件只含命令输出与资源数值，不要写入密钥。

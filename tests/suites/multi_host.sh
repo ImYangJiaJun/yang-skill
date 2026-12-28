@@ -140,6 +140,18 @@ function Read-Fixture([string]$name, [string]$defaultText) {
     if (Test-Path -LiteralPath $p) { return [IO.File]::ReadAllText($p) }
     return $defaultText
 }
+if ($a.Count -ge 2 -and $a[0] -eq 'host' -and $a[1] -eq 'list') {
+    Write-Output '{"ok":true,"result":{"hosts":[{"kind":"local","name":"this machine","id":"local","selector":"--host local","platform":"win32"},{"kind":"environment","name":"mock-remote","id":"env-mock-1","selector":"--environment mock-remote","platform":"win32"}]}}'
+    exit 0
+}
+if ($a.Count -ge 2 -and $a[0] -eq 'project' -and $a[1] -eq 'setups') {
+    if ($a -contains '--environment') {
+        Write-Output '{"ok":true,"result":{"setups":[{"id":"ps-remote","projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo","kind":"git","setupState":"ready"}]}}'
+    } else {
+        Write-Output '{"ok":true,"result":{"setups":[{"id":"ps-local","projectId":"git:mock.example/demo/repo","repoId":"repo-local","displayName":"demo-repo","path":"C:/mock/local/repo","kind":"git","setupState":"ready"}]}}'
+    }
+    exit 0
+}
 if ($a.Count -ge 2 -and $a[0] -eq 'worktree' -and $a[1] -eq 'list') {
     $items = Read-Fixture 'worktrees.json' '[]'
     Write-Output ('{"ok":true,"result":{"worktrees":' + $items + '}}')
@@ -790,16 +802,418 @@ EOF
     assert_not_contains "record untouched with no auto cleanup" "$(cat "$rec")" '"cleanup"'
 }
 
+test_mh_coordinate_routing_local_first() {
+    mh_env
+    mh_init_repo
+    cat > "$TEST_TMP/coord-probe.json" <<'EOF'
+{"hosts":[
+  {"name":"local","kind":"local","id":"local","platform":"win32","availableMiB":10000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-local","displayName":"demo-repo","path":"C:/mock/local/repo"}]},
+  {"name":"host-remote","kind":"environment","id":"env-remote","platform":"win32","availableMiB":14000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo"}]}
+]}
+EOF
+    cat > "$TEST_TMP/coord-probe-low.json" <<'EOF'
+{"hosts":[
+  {"name":"local","kind":"local","id":"local","platform":"win32","availableMiB":3000,"totalMiB":32768,"usedPercent":90,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-local","displayName":"demo-repo","path":"C:/mock/local/repo"}]},
+  {"name":"host-remote","kind":"environment","id":"env-remote","platform":"win32","availableMiB":14000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo"}]}
+]}
+EOF
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '运行 cargo test --locked' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "coordinate command local exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate command kind" "kind" "command"
+    assert_json_eq "coordinate command action" "action" "dispatch"
+    assert_json_eq "coordinate command local host" "host" "local"
+    assert_json_eq "coordinate command local reason" "reasonCode" "local_preferred"
+    assert_json_eq "coordinate command normalized" "plan.tasks[0].command" "cargo test --locked -j 6"
+    assert_json_len "coordinate resources count" "resources" "2"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '运行 cargo test --locked' --probe-file "$TEST_TMP/coord-probe-low.json"
+    assert_exit "coordinate command remote exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate command remote host" "host" "host-remote"
+    assert_json_eq "coordinate command remote reason" "reasonCode" "best_available_host"
+    assert_json_eq "coordinate command remote mode" "plan.tasks[0].mode" "remote"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '运行 cargo test --locked' --probe-file "$TEST_TMP/coord-probe.json" --remote
+    assert_exit "coordinate explicit remote exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate explicit remote host" "host" "host-remote"
+    assert_json_eq "coordinate explicit remote reason" "reasonCode" "explicit_remote"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '运行 cargo test --locked' --probe-file "$TEST_TMP/coord-probe-low.json" --local
+    assert_exit "coordinate explicit local blocked exit" 5 "$RUN_EXIT"
+    assert_json_eq "coordinate explicit local blocked action" "action" "blocked"
+    assert_json_eq "coordinate explicit local blocked reason" "reasonCode" "no_eligible_host"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --command 'cargo check --locked' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "coordinate direct command exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate direct command kind" "kind" "command"
+    assert_json_eq "coordinate direct command action" "action" "dispatch"
+    assert_json_eq "coordinate direct command normalized" "plan.tasks[0].command" "cargo check --locked -j 6"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '帮我修复登录 bug' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "coordinate reasoning local exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate reasoning kind" "kind" "reasoning"
+    assert_json_eq "coordinate reasoning local action" "action" "local"
+    assert_json_eq "coordinate reasoning local reason" "reasonCode" "local_preferred"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '帮我修复登录 bug' --probe-file "$TEST_TMP/coord-probe-low.json"
+    assert_exit "coordinate reasoning handoff exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate reasoning handoff action" "action" "handoff"
+    assert_json_eq "coordinate reasoning handoff host" "host" "host-remote"
+    assert_json_eq "coordinate reasoning handoff reason" "reasonCode" "best_available_host"
+    assert_json_eq "coordinate reasoning requires brief" "requiresBriefFile" "true"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '帮我修复登录 bug' --probe-file "$TEST_TMP/coord-probe-low.json" --local
+    assert_exit "coordinate reasoning local blocked exit" 5 "$RUN_EXIT"
+    assert_json_eq "coordinate reasoning local blocked reason" "reasonCode" "local_unavailable"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '请部署到生产' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "coordinate confirm exit" 10 "$RUN_EXIT"
+    assert_json_eq "coordinate confirm kind" "kind" "confirm"
+    assert_json_eq "coordinate confirm action" "action" "confirm"
+    assert_json_eq "coordinate confirm reason" "reasonCode" "confirmation_required"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '请批量处理多个任务' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "coordinate batch plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate batch kind" "kind" "batch"
+    assert_json_eq "coordinate batch action" "action" "batch"
+    assert_json_eq "coordinate batch reason" "reasonCode" "tasks_file_required"
+
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '你好，随便聊聊' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "coordinate unknown exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate unknown kind" "kind" "local"
+    assert_json_eq "coordinate unknown action" "action" "local"
+    assert_json_eq "coordinate unknown reason" "reasonCode" "needs_classification"
+}
+
+test_mh_local_execute_delegation_guard() {
+    mh_env
+    mh_init_repo
+    cat > "$TEST_TMP/coord-probe.json" <<'EOF'
+{"hosts":[
+  {"name":"local","kind":"local","id":"local","platform":"win32","availableMiB":10000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-local","displayName":"demo-repo","path":"C:/mock/local/repo"}]},
+  {"name":"host-remote","kind":"environment","id":"env-remote","platform":"win32","availableMiB":14000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo"}]}
+]}
+EOF
+    cat > "$TEST_TMP/coord-probe-low.json" <<'EOF'
+{"hosts":[
+  {"name":"local","kind":"local","id":"local","platform":"win32","availableMiB":3000,"totalMiB":32768,"usedPercent":90,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-local","displayName":"demo-repo","path":"C:/mock/local/repo"}]},
+  {"name":"host-remote","kind":"environment","id":"env-remote","platform":"win32","availableMiB":14000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo"}]}
+]}
+EOF
+    export YANG_MH_SESSION_ID='sess-coordinate-local'
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --kind command --command 'echo coordinate-local-ok' --probe-file "$TEST_TMP/coord-probe.json" --execute --no-auto-cleanup
+    assert_exit "coordinate local execute exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate local execute action" "action" "dispatch"
+    assert_json_eq "coordinate local execute host" "host" "local"
+    assert_json_eq "coordinate local execute status" "result.results[0].status" "done"
+    assert_json_eq "coordinate local execute mode" "result.results[0].mode" "local"
+    assert_json_eq "coordinate local execute exit code" "result.results[0].exitCode" "0"
+    assert_json_eq "coordinate local execute cleanup reason" "result.results[0].cleanup.reason" "local_mode"
+    assert_json_eq "coordinate local execute origin session" "result.results[0].origin.originSessionId" "sess-coordinate-local"
+    local _rec
+    _rec=$(ls "$MH_STATE"/dispatch/records/*.json 2>/dev/null | head -1)
+    assert_file "local dispatch record emitted" "$_rec"
+    assert_json_eq "local dispatch record mode" "mode" "local" "$_rec"
+    assert_json_eq "local dispatch record origin session" "originSessionId" "sess-coordinate-local" "$_rec"
+
+    # Delegated worktree: no remote dispatch, handoff, or batch; local-only reasoning stays local.
+    printf '{"version":1,"delegated":true,"originHost":"HOST-A","originHostId":"machine:host-a","originSessionId":"sess-a","lineageId":"lin-abc","taskSlug":"t1"}\n' > "$MH_REPO/.git/mh-delegation.json"
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '帮我修复登录 bug' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "delegated reasoning exit" 0 "$RUN_EXIT"
+    assert_json_eq "delegated reasoning action" "action" "local"
+    assert_json_eq "delegated reasoning reason" "reasonCode" "delegated_local_only"
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --command 'echo hi' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "delegated command local plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "delegated command host" "host" "local"
+    assert_json_eq "delegated command action" "action" "dispatch"
+    assert_json_eq "delegated command reason" "reasonCode" "delegated_local_only"
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --command 'echo hi' --probe-file "$TEST_TMP/coord-probe-low.json"
+    assert_exit "delegated command low blocked exit" 5 "$RUN_EXIT"
+    assert_json_eq "delegated command low action" "action" "blocked"
+    assert_json_eq "delegated command low reason" "reasonCode" "delegated_local_only"
+    assert_contains "delegated command low reason in reasons" "$RUN_OUT" "delegated_local_only"
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --command 'echo hi' --probe-file "$TEST_TMP/coord-probe.json" --remote
+    assert_exit "delegated coordinate remote rejected" 2 "$RUN_EXIT"
+    assert_contains "delegated coordinate remote message" "$RUN_OUT" "delegated_loop_blocked"
+
+    run_tool multi_host dispatch --repo "$MH_REPO" --command 'echo hi' --probe-file "$TEST_TMP/coord-probe.json" --remote
+    assert_exit "delegated dispatch remote rejected" 2 "$RUN_EXIT"
+    assert_contains "delegated dispatch remote message" "$RUN_OUT" "delegated_loop_blocked"
+    run_tool multi_host handoff --repo "$MH_REPO" --target mock-remote --project git:mock.example/demo/repo --slug delegated-plan --plan
+    assert_exit "delegated handoff rejected" 2 "$RUN_EXIT"
+    assert_contains "delegated handoff message" "$RUN_OUT" "delegated_loop_blocked"
+
+    cat > "$TEST_TMP/delegated-batch.json" <<'EOF'
+{"tasks":[{"id":"t1","title":"One","spec":"do work","target":"mock-remote","project":"git:mock.example/demo/repo"}]}
+EOF
+    run_tool multi_host batch --tasks-file "$TEST_TMP/delegated-batch.json" --repo "$MH_REPO" --plan
+    assert_exit "delegated batch rejected" 2 "$RUN_EXIT"
+    assert_contains "delegated batch message" "$RUN_OUT" "delegated_loop_blocked"
+    unset YANG_MH_SESSION_ID
+}
+
+test_mh_handoff_auto_target_plan() {
+    mh_env
+    mh_init_repo
+    run_tool multi_host handoff --repo "$MH_REPO" --target auto --project git:mock.example/demo/repo --slug auto-demo --plan
+    assert_exit "handoff auto plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff auto plan target" "target" "mock-remote"
+    assert_json_eq "handoff auto plan reuse policy" "reusePolicy" "true"
+    assert_json_eq "handoff auto plan would reuse" "wouldReuseWindow" "false"
+    assert_contains "handoff auto plan origin host" "$RUN_OUT" "originHost"
+    assert_contains "handoff auto plan origin session" "$RUN_OUT" "originSessionId"
+    assert_contains "handoff auto plan lineage" "$RUN_OUT" "lineageId"
+
+    run_tool multi_host handoff --repo "$MH_REPO" --target auto --project git:mock.example/demo/repo --slug auto-demo2 --plan --no-reuse-idle
+    assert_exit "handoff auto no reuse plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff auto no reuse policy" "reusePolicy" "false"
+}
+
+test_mh_handoff_reuse_window_detection() {
+    mh_env
+    mh_init_repo
+    mh_write_cleanup_mock "$MH_MOCK"
+    mkdir -p "$TEST_TMP/fix" "$MH_STATE/handoff/records"
+    cat > "$TEST_TMP/fix/worktrees.json" <<'EOF'
+[{"id":"repo::C:/mock/remote/wt","path":"C:/mock/remote/wt","displayName":"wt-reuse","branch":"refs/heads/feature/handoff-prev","isMainWorktree":false,"isPinned":false,"isArchived":false,"workspaceStatus":"clean"}]
+EOF
+    cat > "$TEST_TMP/fix/terminals.json" <<'EOF'
+[{"handle":"term-reuse-1","verdict":"live","orphaned":false,"writable":true,"connected":true,"tabId":"tab1","leafId":"leaf1","worktreeId":"repo::C:/mock/remote/wt","worktreePath":"C:/mock/remote/wt","title":"mock remote claude"}]
+EOF
+    cat > "$TEST_TMP/fix/agents.json" <<'EOF'
+[{"orcaSessionId":"sess-reuse-1","kind":"terminal","agent":"claude","state":"done","mainAgentState":"done","paneKey":"tab1:leaf1","worktreeId":"repo::C:/mock/remote/wt","workspace":"C:/mock/remote/wt"}]
+EOF
+    cat > "$MH_STATE/handoff/records/rec1.json" <<'EOF'
+{"version":1,"slug":"prev-task","status":"acked","targetHost":"mock-remote","targetId":"env-mock-1","targetEnv":"mock-remote","projectId":"git:mock.example/demo/repo","repoPath":"C:/mock/local/repo","branch":"handoff/prev-task","commit":"abc123","worktreeName":"wt-reuse","worktreePath":"C:/mock/remote/wt","remoteBranch":"prefix/handoff/prev-task","termHandle":"term-reuse-1","messageId":"msg-prev","ack":"ACK prev","ackedAt":"2026-12-28T10:00:00Z","createdAt":"2026-12-28T09:00:00Z","updatedAt":"2026-12-28T10:00:00Z","reuseCount":1}
+EOF
+
+    run_tool multi_host handoff --repo "$MH_REPO" --target mock-remote --project git:mock.example/demo/repo --slug reuse-demo --plan
+    assert_exit "handoff reuse plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff reuse detected" "wouldReuseWindow" "true"
+    assert_json_eq "handoff reuse skips new agent" "wouldLaunchAgent" "false"
+    assert_json_eq "handoff reuse skips new worktree" "wouldCreateWorktree" "false"
+    assert_json_eq "handoff reuse handle" "reuseWindow.termHandle" "term-reuse-1"
+    assert_json_eq "handoff reuse count" "reuseWindow.reuseCount" "1"
+
+    run_tool multi_host handoff --repo "$MH_REPO" --target mock-remote --project git:mock.example/demo/repo --slug reuse-demo2 --plan --no-reuse-idle
+    assert_exit "handoff no-reuse plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff no-reuse policy" "reusePolicy" "false"
+    assert_json_eq "handoff no-reuse ignored window" "wouldReuseWindow" "false"
+    assert_json_eq "handoff no-reuse launches agent" "wouldLaunchAgent" "true"
+
+    # A dirty remote worktree must never be reused even when the agent is idle.
+    : > "$TEST_TMP/fix/remote-dirty"
+    run_tool multi_host handoff --repo "$MH_REPO" --target mock-remote --project git:mock.example/demo/repo --slug reuse-demo3 --plan
+    assert_exit "handoff dirty-wt plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff dirty wt not reused" "wouldReuseWindow" "false"
+    assert_json_eq "handoff dirty wt launches agent" "wouldLaunchAgent" "true"
+
+    # Another live terminal on the same worktree also blocks reuse.
+    rm -f "$TEST_TMP/fix/remote-dirty"
+    cat > "$TEST_TMP/fix/terminals.json" <<'EOF'
+[{"handle":"term-reuse-1","verdict":"live","orphaned":false,"writable":true,"connected":true,"tabId":"tab1","leafId":"leaf1","worktreeId":"repo::C:/mock/remote/wt","worktreePath":"C:/mock/remote/wt"},{"handle":"term-other","verdict":"live","orphaned":false,"writable":true,"connected":true,"tabId":"tab2","leafId":"leaf2","worktreeId":"repo::C:/mock/remote/wt","worktreePath":"C:/mock/remote/wt"}]
+EOF
+    run_tool multi_host handoff --repo "$MH_REPO" --target mock-remote --project git:mock.example/demo/repo --slug reuse-demo4 --plan
+    assert_exit "handoff other-terminal plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "handoff other live terminal not reused" "wouldReuseWindow" "false"
+}
+
+test_mh_batch_target_auto() {
+    mh_env
+    mh_init_repo
+    cat > "$TEST_TMP/batch-auto-probe.json" <<'EOF'
+{"hosts":[
+  {"name":"local","kind":"local","id":"local","platform":"win32","availableMiB":10000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-local","displayName":"demo-repo","path":"C:/mock/local/repo"}]},
+  {"name":"host-remote","kind":"environment","id":"env-remote","platform":"win32","availableMiB":14000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo"}]}
+]}
+EOF
+    cat > "$TEST_TMP/batch-auto-no-local.json" <<'EOF'
+{"hosts":[
+  {"name":"local","kind":"local","id":"local","platform":"win32","availableMiB":10000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[]},
+  {"name":"host-remote","kind":"environment","id":"env-remote","platform":"win32","availableMiB":14000,"totalMiB":32768,"usedPercent":50,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo"}]}
+]}
+EOF
+    cat > "$TEST_TMP/batch-auto-low.json" <<'EOF'
+{"hosts":[
+  {"name":"local","kind":"local","id":"local","platform":"win32","availableMiB":3000,"totalMiB":32768,"usedPercent":90,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-local","displayName":"demo-repo","path":"C:/mock/local/repo"}]},
+  {"name":"host-remote","kind":"environment","id":"env-remote","platform":"win32","availableMiB":3000,"totalMiB":32768,"usedPercent":90,"cpuPercent":5,"processCount":100,"diskFreeMiB":60000,"projects":[{"projectId":"git:mock.example/demo/repo","repoId":"repo-remote","displayName":"demo-repo","path":"C:/mock/remote/repo"}]}
+]}
+EOF
+    cat > "$TEST_TMP/batch-auto-tasks.json" <<'EOF'
+{"tasks":[{"id":"t1","title":"Auto task","spec":"do work","target":"auto","project":"git:mock.example/demo/repo","files":["src/a.txt"]},{"id":"t2","title":"Explicit task","spec":"do more","target":"host-remote","project":"git:mock.example/demo/repo","files":["src/b.txt"]}]}
+EOF
+    run_tool multi_host batch --tasks-file "$TEST_TMP/batch-auto-tasks.json" --repo "$MH_REPO" --probe-file "$TEST_TMP/batch-auto-probe.json" --plan
+    assert_exit "batch auto local plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "batch auto local targetHost" "tasks[0].targetHost" "local"
+    assert_json_eq "batch auto local selectionReason" "tasks[0].selectionReason" "local"
+    assert_json_eq "batch auto requested target preserved" "tasks[0].target" "auto"
+    assert_json_eq "batch explicit target preserved" "tasks[1].target" "host-remote"
+
+    cat > "$TEST_TMP/batch-auto-only.json" <<'EOF'
+{"tasks":[{"id":"t1","title":"Auto task","spec":"do work","target":"auto","project":"git:mock.example/demo/repo","files":["src/a.txt"]}]}
+EOF
+    run_tool multi_host batch --tasks-file "$TEST_TMP/batch-auto-only.json" --repo "$MH_REPO" --probe-file "$TEST_TMP/batch-auto-no-local.json" --plan
+    assert_exit "batch auto remote fallback plan exit" 0 "$RUN_EXIT"
+    assert_json_eq "batch auto remote fallback targetHost" "tasks[0].targetHost" "host-remote"
+    assert_json_eq "batch auto remote fallback selectionReason" "tasks[0].selectionReason" "environment"
+
+    run_tool multi_host batch --tasks-file "$TEST_TMP/batch-auto-only.json" --repo "$MH_REPO" --probe-file "$TEST_TMP/batch-auto-low.json" --plan
+    assert_exit "batch auto no eligible exit" 5 "$RUN_EXIT"
+    assert_contains "batch auto no eligible message" "$RUN_OUT" "no eligible host for target auto"
+
+    # CLI --target auto fills blank per-task target for planning.
+    cat > "$TEST_TMP/batch-auto-blank.json" <<'EOF'
+{"tasks":[{"id":"t1","title":"Auto task","spec":"do work","project":"git:mock.example/demo/repo","files":["src/a.txt"]}]}
+EOF
+    run_tool multi_host batch --tasks-file "$TEST_TMP/batch-auto-blank.json" --target auto --project git:mock.example/demo/repo --repo "$MH_REPO" --probe-file "$TEST_TMP/batch-auto-probe.json" --plan
+    assert_exit "batch auto cli target exit" 0 "$RUN_EXIT"
+    assert_json_eq "batch auto cli targetHost" "tasks[0].targetHost" "local"
+}
+
+test_mh_hook_events_and_hooks_json() {
+    mh_env
+    local _hook_dir="$YANG_TEST_REPO/skills/yang-multi-host-collab/scripts"
+    local _session="$TEST_TMP/hook-session.json"
+    local _prompt="$TEST_TMP/hook-prompt.json"
+    local _deny="$TEST_TMP/hook-pre-deny.json"
+    local _envfile="$TEST_TMP/hook-env.sh"
+    rm -f "$_envfile"
+
+    cat > "$_session" <<'EOF'
+{"hook_event_name":"SessionStart","source":"startup","session_id":"sess-test-123","cwd":"C:/demo"}
+EOF
+    export CLAUDE_ENV_FILE="$(_win_path "$_envfile")"
+    RUN_STDIN_FILE="$_session"
+    run_tool multi_host_hook
+    unset CLAUDE_ENV_FILE
+    assert_exit "session hook exit" 0 "$RUN_EXIT"
+    assert_contains "session identity env export" "$(cat "$_envfile" 2>/dev/null)" "export YANG_MH_SESSION_ID='sess-test-123'"
+    assert_json_eq "session hook event" "hookSpecificOutput.hookEventName" "SessionStart"
+    local _ctx
+    _ctx=$(json_get "hookSpecificOutput.additionalContext")
+    assert_contains "session policy local" "$_ctx" "本机"
+    assert_contains "session policy reuse" "$_ctx" "复用"
+    assert_contains "session policy master" "$_ctx" "master"
+    assert_contains "session policy confirm" "$_ctx" "确认"
+    assert_contains "session policy script path" "$_ctx" "multi_host.ps1"
+    assert_contains "session policy skill path" "$_ctx" "SKILL.md"
+    assert_contains "session policy session identity" "$_ctx" "sess-test-123"
+    assert_contains "session policy delegated rule" "$_ctx" "委派"
+
+    cat > "$_prompt" <<'EOF'
+{"hook_event_name":"UserPromptSubmit","prompt":"UNIQUE_PROMPT_SHOULD_NOT_BE_ECHOED","cwd":"C:/demo"}
+EOF
+    RUN_STDIN_FILE="$_prompt"
+    run_tool multi_host_hook
+    assert_exit "prompt hook exit" 0 "$RUN_EXIT"
+    assert_json_eq "prompt hook event" "hookSpecificOutput.hookEventName" "UserPromptSubmit"
+    local _reminder
+    _reminder=$(json_get "hookSpecificOutput.additionalContext")
+    assert_contains "prompt reminder coordination" "$_reminder" "多机协同"
+    assert_contains "prompt reminder gates" "$_reminder" "确认闸门"
+    assert_not_contains "prompt content not echoed" "$_reminder" "UNIQUE_PROMPT_SHOULD_NOT_BE_ECHOED"
+
+    cat > "$_deny" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo test --locked"},"cwd":"D:/demo/repo"}
+EOF
+    RUN_STDIN_FILE="$_deny"
+    run_tool multi_host_hook
+    assert_exit "pre hook deny exit" 0 "$RUN_EXIT"
+    assert_json_eq "pre hook deny event" "hookSpecificOutput.hookEventName" "PreToolUse"
+    assert_json_eq "pre hook deny decision" "hookSpecificOutput.permissionDecision" "deny"
+    local _reason
+    _reason=$(json_get "hookSpecificOutput.permissionDecisionReason")
+    assert_contains "deny reason coordinate" "$_reason" "coordinate"
+    assert_contains "deny reason repo flag" "$_reason" "--repo"
+    assert_contains "deny reason command flag" "$_reason" "--command"
+    assert_contains "deny reason execute flag" "$_reason" "--execute"
+    assert_contains "deny reason bypass" "$_reason" "YANG_MH_BYPASS=1"
+    assert_contains "deny reason script path" "$_reason" "multi_host.ps1"
+
+    local _allow_case _allow_file
+    _allow_case=0
+    for _allow in \
+        '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:/demo/multi_host.ps1 coordinate --repo C:/demo --command cargo-test --execute"},"cwd":"C:/demo"}' \
+        '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cargo test --help"},"cwd":"C:/demo"}' \
+        '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"echo hello"},"cwd":"C:/demo"}' \
+        '{"hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"YANG_MH_BYPASS=1 cargo test --locked"},"cwd":"C:/demo"}' \
+        '{"hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"cargo metadata --format-version 1"},"cwd":"C:/demo"}'
+    do
+        _allow_case=$((_allow_case + 1))
+        _allow_file="$TEST_TMP/hook-allow-$_allow_case.json"
+        printf '%s\n' "$_allow" > "$_allow_file"
+        RUN_STDIN_FILE="$_allow_file"
+        run_tool multi_host_hook
+        assert_exit "pre hook allow $_allow_case exit" 0 "$RUN_EXIT"
+        assert_eq "pre hook allow $_allow_case silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+    done
+
+    printf '%s\n' '{not valid json' > "$TEST_TMP/hook-bad.json"
+    RUN_STDIN_FILE="$TEST_TMP/hook-bad.json"
+    run_tool multi_host_hook
+    assert_exit "invalid json exit" 0 "$RUN_EXIT"
+    assert_eq "invalid json silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+
+    export YANG_MULTI_HOST_PASSIVE=off
+    RUN_STDIN_FILE="$_session"
+    run_tool multi_host_hook
+    assert_exit "passive off session exit" 0 "$RUN_EXIT"
+    assert_eq "passive off session silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+    RUN_STDIN_FILE="$_deny"
+    run_tool multi_host_hook
+    assert_eq "passive off pre silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+    RUN_STDIN_FILE="$_prompt"
+    run_tool multi_host_hook
+    assert_eq "passive off prompt silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+    unset YANG_MULTI_HOST_PASSIVE
+
+    # Dispatcher path and the non-Windows silent stubs.
+    RUN_STDIN_FILE="$_session"
+    run_tool_base_variant dispatcher "$_hook_dir/multi_host_hook"
+    assert_exit "hook dispatcher exit" 0 "$RUN_EXIT"
+    assert_json_eq "hook dispatcher event" "hookSpecificOutput.hookEventName" "SessionStart"
+
+    RUN_STDIN_FILE="$_session"
+    run_tool_base_variant mac "$_hook_dir/multi_host_hook"
+    assert_exit "hook mac stub exit" 0 "$RUN_EXIT"
+    assert_eq "hook mac stub silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+    RUN_STDIN_FILE="$_session"
+    run_tool_base_variant linux "$_hook_dir/multi_host_hook"
+    assert_exit "hook linux stub exit" 0 "$RUN_EXIT"
+    assert_eq "hook linux stub silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+
+    local _hooks="$YANG_TEST_REPO/hooks/hooks.json"
+    assert_json_len "hooks SessionStart handlers" "hooks.SessionStart" "1" "$_hooks"
+    assert_json_eq "hooks SessionStart timeout" "hooks.SessionStart[0].hooks[0].timeout" "10" "$_hooks"
+    assert_json_missing "hooks SessionStart no matcher" "hooks.SessionStart[0].matcher" "$_hooks"
+    assert_json_eq "hooks SessionStart command path" "hooks.SessionStart[0].hooks[0].command" 'sh "${CLAUDE_PLUGIN_ROOT}/skills/yang-multi-host-collab/scripts/multi_host_hook.sh"' "$_hooks"
+    assert_json_eq "hooks UserPromptSubmit timeout" "hooks.UserPromptSubmit[0].hooks[0].timeout" "10" "$_hooks"
+    assert_json_missing "hooks UserPromptSubmit no matcher" "hooks.UserPromptSubmit[0].matcher" "$_hooks"
+    assert_json_eq "hooks PreToolUse matcher" "hooks.PreToolUse[0].matcher" "Bash|PowerShell" "$_hooks"
+    assert_json_eq "hooks PreToolUse command path" "hooks.PreToolUse[0].hooks[0].command" 'sh "${CLAUDE_PLUGIN_ROOT}/skills/yang-multi-host-collab/scripts/multi_host_hook.sh"' "$_hooks"
+    assert_json_eq "hooks PostToolUse matcher preserved" "hooks.PostToolUse[0].matcher" "Bash|PowerShell" "$_hooks"
+    assert_json_eq "hooks PostToolUse timeout preserved" "hooks.PostToolUse[0].hooks[0].timeout" "15" "$_hooks"
+    assert_file "hook dispatcher exists" "$_hook_dir/multi_host_hook.sh"
+    assert_file "hook ps1 exists" "$_hook_dir/multi_host_hook.ps1"
+    assert_file "hook cmd exists" "$_hook_dir/multi_host_hook.cmd"
+}
+
 if [ "${CURRENT_VARIANT:-}" = "ps1" ] || [ "${CURRENT_VARIANT:-}" = "cmd" ]; then
     begin_suite multi_host
+    run_test hook_events_and_hooks_json test_mh_hook_events_and_hooks_json
     run_test version_help_errors test_mh_version_help_and_errors
     run_test route_classifier test_mh_route_classifier
+    run_test coordinate_routing test_mh_coordinate_routing_local_first
+    run_test local_execute_delegation test_mh_local_execute_delegation_guard
+    run_test handoff_auto_plan test_mh_handoff_auto_target_plan
+    run_test handoff_reuse_window test_mh_handoff_reuse_window_detection
     run_test guard_policy test_mh_guard_policy
     run_test status_probe_fallback test_mh_status_probe_and_fallback
     run_test preflight_config_sensitive test_mh_preflight_config_and_sensitive_files
     run_test dispatch_plan_selection test_mh_dispatch_plan_selection_and_guards
     run_test handoff_plan_batch test_mh_handoff_plan_dirty_scan_and_batch
     run_test batch_plan_conflicts test_mh_batch_plan_conflicts_and_cycles
+    run_test batch_target_auto test_mh_batch_target_auto
     run_test sessions_listing test_mh_sessions_listing
     run_test cleanup_preview_execute test_mh_cleanup_preview_and_execute
     run_test cleanup_gates test_mh_cleanup_gates

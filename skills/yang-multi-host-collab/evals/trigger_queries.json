@@ -132,6 +132,42 @@
       "should_trigger": false,
       "language": "zh",
       "note": "用户自建 worktree 且要求强制删除；不属于本技能只清登记资源的 cleanup，near-miss negative（若处于本技能上下文应拒绝清理用户资源）。"
+    },
+    {
+      "query": "帮我把当前这个编译任务自动协调一下：本机资源够就本地跑，不够就按 Argus 读数找空闲的配对 Windows 主机，别让我每次手动选机器。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "被动/自动多机资源协调与 coordinate 本地优先分发的直接触发。"
+    },
+    {
+      "query": "这个任务要改了代码再验证，帮我在远端登记的旧窗口里继续，别新开窗口；如果窗口还活着的就复用，不行再交接。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "handoff 登记窗口复用与新/旧窗口策略的触发。"
+    },
+    {
+      "query": "I'm in a delegated worktree on the remote host — make sure this task is executed locally here and not dispatched or handed off to another host or back to where it came from.",
+      "should_trigger": true,
+      "language": "en",
+      "note": "会话身份与委派防回环（delegated_loop_blocked）触发。"
+    },
+    {
+      "query": "我有一批互相独立的小任务，想按依赖和文件冲突自动派到多台开发机上并行，最后汇总结果给我。",
+      "should_trigger": true,
+      "language": "zh",
+      "note": "批量编排（target=auto、依赖/冲突分组）的触发。"
+    },
+    {
+      "query": "这个项目里 cargo test 编译太慢了，帮我把 Cargo.toml 里的 profile 改一下，别动其他东西。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "单机代码修改请求，没有跨机分发或协调意图；near-miss negative。"
+    },
+    {
+      "query": "检查一下我当前这个 repo 的 git status 并告诉我哪几个文件改了，不要提交也不要推送。",
+      "should_trigger": false,
+      "language": "zh",
+      "note": "普通本地只读 Git 查询，不涉及跨机协同；near-miss negative。"
     }
   ]
 }

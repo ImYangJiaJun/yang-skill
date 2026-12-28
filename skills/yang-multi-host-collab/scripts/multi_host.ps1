@@ -134,6 +134,10 @@ function Get-MhConfig {
         handoff_require_config = $false
         cleanup_idle_min = 30
         cleanup_auto = $true
+        prefer_local = $true
+        reuse_idle_windows = $true
+        window_estimate_mib = 1024
+        passive_wait_sec = 0
     }
     $path = Join-Path (Get-MhHomeDir) 'config.json'
     if (Test-Path -LiteralPath $path) {
@@ -1114,6 +1118,40 @@ function Get-MhHostsFromProbeFile {
     return ,@($hosts.ToArray())
 }
 
+function Get-MhLocalHostEntry {
+    param([string]$RepoPath = '')
+    $entry = [ordered]@{
+        name = 'local'
+        kind = 'local'
+        id = 'local'
+        envName = $null
+        platform = 'win32'
+        selector = '--host local'
+        availableMiB = $null
+        totalMiB = $null
+        usedPercent = $null
+        cpuPercent = $null
+        processCount = $null
+        diskFreeMiB = $null
+        source = $null
+        warning = $null
+        projects = @()
+        inventoryWarnings = @()
+    }
+    $hint = $RepoPath
+    if ([string]::IsNullOrWhiteSpace($hint) -and -not [string]::IsNullOrWhiteSpace($env:YANG_MH_LOCAL_REPO_HINT)) { $hint = $env:YANG_MH_LOCAL_REPO_HINT }
+    try {
+        $res = Get-MhHostResources -HostInfo $entry -WorktreeHint $hint
+        if ($null -ne $res) {
+            foreach ($k in @('availableMiB', 'totalMiB', 'usedPercent', 'cpuPercent', 'processCount', 'diskFreeMiB', 'source', 'warning')) {
+                $v = Get-MhProp $res $k $null
+                if ($null -ne $v -or $k -eq 'warning') { $entry[$k] = $v }
+            }
+        }
+    } catch { }
+    return $entry
+}
+
 function Get-MhHostInventoryLive {
     param([switch]$IncludeResources, [string]$WorktreeHintForRemote = $null, [switch]$NoResources)
     $hl = Invoke-MhOrcaJson -Arguments @('host', 'list', '--json') -TimeoutMs 30000
@@ -2012,8 +2050,264 @@ function Release-MhSlot {
 }
 
 # ---------------------------------------------------------------------------
+# Session identity / delegation marker (prevent cross-host dispatch ping-pong)
+# ---------------------------------------------------------------------------
+
+function Get-MhOriginIdentity {
+    param([string]$LineageId = '', [string]$TaskSlug = '')
+    $machine = ''
+    try { $machine = [System.Net.Dns]::GetHostName() } catch { }
+    if ([string]::IsNullOrWhiteSpace($machine)) { $machine = [string]$env:COMPUTERNAME }
+    if ([string]::IsNullOrWhiteSpace($machine)) { $machine = 'unknown-host' }
+    $sid = ''
+    foreach ($n in @('YANG_MH_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_SESSION_ID')) {
+        $v = [System.Environment]::GetEnvironmentVariable($n)
+        if (-not [string]::IsNullOrWhiteSpace($v)) { $sid = $v.Trim(); break }
+    }
+    $lineage = $LineageId
+    if ([string]::IsNullOrWhiteSpace($lineage)) { $lineage = [guid]::NewGuid().ToString('N') }
+    return [ordered]@{
+        originHost = $machine
+        originHostId = ('machine:' + $machine.ToLowerInvariant())
+        originSessionId = $sid
+        lineageId = $lineage
+        taskSlug = $TaskSlug
+        capturedAt = (Get-Date).ToString('o')
+    }
+}
+
+function Get-MhDelegatedContext {
+    param([string]$RepoPath)
+    if ([string]::IsNullOrWhiteSpace($RepoPath)) { return $null }
+    if (-not (Test-Path -LiteralPath $RepoPath -PathType Container)) { return $null }
+    try {
+        $gd = Invoke-MhGit -RepoPath $RepoPath -Arguments @('rev-parse', '--absolute-git-dir') -TimeoutMs 15000
+        if ($gd.ExitCode -ne 0) { return $null }
+        $gitDir = ([string]$gd.StdOut).Trim()
+        if ([string]::IsNullOrWhiteSpace($gitDir)) { return $null }
+        $markerPath = Join-Path $gitDir 'mh-delegation.json'
+        if (-not (Test-Path -LiteralPath $markerPath -PathType Leaf)) { return $null }
+        $obj = Read-MhJsonFile $markerPath
+        if ($null -eq $obj) { return $null }
+        if (-not (ConvertTo-MhBool (Get-MhProp $obj 'delegated' $false) $false)) { return $null }
+        return $obj
+    } catch { return $null }
+}
+
+function Get-MhDelegatedContextForPaths {
+    param([string]$RepoPath = '')
+    $ctx = $null
+    if (-not [string]::IsNullOrWhiteSpace($RepoPath)) { $ctx = Get-MhDelegatedContext -RepoPath $RepoPath }
+    if ($null -ne $ctx) { return $ctx }
+    $cwd = ''
+    try { $cwd = (Get-Location).ProviderPath } catch { $cwd = '' }
+    if (-not [string]::IsNullOrWhiteSpace($cwd) -and (-not $RepoPath -or $cwd -ne $RepoPath)) {
+        $ctx = Get-MhDelegatedContext -RepoPath $cwd
+    }
+    return $ctx
+}
+
+function New-MhDelegationMarkerObject {
+    param($Origin, [string]$TaskSlug = '', [string]$TaskBranch = '')
+    return [ordered]@{
+        version = 1
+        delegated = $true
+        originHost = [string](Get-MhProp $Origin 'originHost' '')
+        originHostId = [string](Get-MhProp $Origin 'originHostId' '')
+        originSessionId = [string](Get-MhProp $Origin 'originSessionId' '')
+        lineageId = [string](Get-MhProp $Origin 'lineageId' '')
+        taskSlug = $TaskSlug
+        taskBranch = $TaskBranch
+        markedAt = (Get-Date).ToString('o')
+    }
+}
+
+function New-MhDelegationMarkerBody {
+    $body = @'
+$repo = [string]$MH_INPUT.repo
+$markerJson = [string]$MH_INPUT.markerJson
+if ([string]::IsNullOrWhiteSpace($repo) -or -not (Test-Path -LiteralPath $repo -PathType Container)) { Send-MhOut @{ ok = $false; reason = 'repo_missing' }; return }
+$gd = (& git -C $repo rev-parse --absolute-git-dir 2>$null | Select-Object -First 1)
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace([string]$gd)) { Send-MhOut @{ ok = $false; reason = 'git_dir_unavailable' }; return }
+$path = Join-Path ([string]$gd).Trim() 'mh-delegation.json'
+[System.IO.File]::WriteAllText($path, $markerJson, (New-Object System.Text.UTF8Encoding($false)))
+Send-MhOut @{ ok = $true; path = $path }
+'@
+    return $body
+}
+
+function Save-MhRemoteDelegationMarker {
+    param($HostInfo, [string]$WorktreePath, $Origin, [string]$TaskSlug = '', [string]$TaskBranch = '')
+    $marker = New-MhDelegationMarkerObject -Origin $Origin -TaskSlug $TaskSlug -TaskBranch $TaskBranch
+    $json = $marker | ConvertTo-Json -Depth 6 -Compress
+    $payload = ConvertTo-MhPayloadEnvelope -Body (New-MhDelegationMarkerBody) -InputObject @{ repo = $WorktreePath; markerJson = $json }
+    $res = Invoke-MhHostPayload -HostInfo $HostInfo -WorktreePath $WorktreePath -PayloadScript $payload -TimeoutSec 60 -Title 'mh-delegation'
+    if ($null -eq $res -or -not (Get-MhProp $res 'ok' $false)) {
+        $reason = [string](Get-MhProp $res 'reason' 'unknown')
+        Fail-Mh 2 ('delegated marker write failed: ' + $reason) @{ worktree = $WorktreePath; host = [string]$HostInfo['name'] }
+    }
+    return [ordered]@{ ok = $true; path = [string](Get-MhProp $res 'path' ''); marker = $marker }
+}
+
+function Save-MhLocalDelegationMarker {
+    param([string]$RepoPath, $Origin, [string]$TaskSlug = '', [string]$TaskBranch = '')
+    $gd = Invoke-MhGit -RepoPath $RepoPath -Arguments @('rev-parse', '--absolute-git-dir') -TimeoutMs 15000
+    if ($gd.ExitCode -ne 0) { Fail-Mh 2 ('cannot resolve git dir for delegation marker: ' + [string]$gd.StdErr) }
+    $gitDir = ([string]$gd.StdOut).Trim()
+    $path = Join-Path $gitDir 'mh-delegation.json'
+    $marker = New-MhDelegationMarkerObject -Origin $Origin -TaskSlug $TaskSlug -TaskBranch $TaskBranch
+    Write-MhJsonFile -Path $path -Object $marker
+    return [ordered]@{ ok = $true; path = $path; marker = $marker }
+}
+
+function Add-MhSelectionReason {
+    param($Selection, [string]$HostName, [string]$Reason, [string]$Detail = '')
+    if ($null -eq $Selection) { return }
+    $list = New-Object System.Collections.ArrayList
+    foreach ($r in @($Selection.reasons)) { [void]$list.Add($r) }
+    $item = [ordered]@{ host = $HostName; reason = $Reason }
+    if (-not [string]::IsNullOrWhiteSpace($Detail)) { $item['detail'] = $Detail }
+    [void]$list.Add($item)
+    $Selection.reasons = @($list.ToArray())
+}
+
+# ---------------------------------------------------------------------------
 # Dispatch (capability 1): classification output -> resource-aware host -> job
 # ---------------------------------------------------------------------------
+
+function Invoke-MhLocalDispatchJob {
+    param([string]$Worktree, [string]$Command, [int]$TimeoutSec, [string]$TaskId)
+    if ([string]::IsNullOrWhiteSpace($Worktree) -or -not (Test-Path -LiteralPath $Worktree -PathType Container)) { Fail-Mh 2 "local repo not found: $Worktree" }
+    if ([string]::IsNullOrWhiteSpace($Command)) { Fail-Mh 2 'local command is empty' }
+    if ($TimeoutSec -le 0) { $TimeoutSec = 1800 }
+    $jobsDir = Ensure-MhDir (Join-Path (Get-MhHomeDir) 'jobs')
+    $safeId = [regex]::Replace($TaskId, '[^A-Za-z0-9._-]', '-')
+    if ([string]::IsNullOrWhiteSpace($safeId)) { $safeId = 'job' }
+    $stamp = [guid]::NewGuid().ToString('N').Substring(0, 6)
+    $base = $safeId + '-' + $stamp
+    $logPath = Join-Path $jobsDir ($base + '.log')
+    $cmdFile = Join-Path $jobsDir ($base + '.cmd')
+    $resultPath = Join-Path $jobsDir ($base + '.result.json')
+    $cmdText = "@echo off`r`nchcp 65001 >nul`r`n" + $Command + "`r`n"
+    [System.IO.File]::WriteAllText($cmdFile, $cmdText, (New-Object System.Text.UTF8Encoding($false)))
+    $oldColor = $env:CARGO_TERM_COLOR
+    $env:CARGO_TERM_COLOR = 'never'
+    function Get-FreeBytesLocalJob {
+        try {
+            $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+            if ($null -ne $os.FreePhysicalMemory) { return [double]$os.FreePhysicalMemory * 1024.0 }
+        } catch { }
+        return $null
+    }
+    function Get-ProcBytesLocalJob {
+        $names = @('cargo','rustc','rustdoc','link','cl','lld-link','node','npm','npx','tsc','esbuild','webpack','vite','java','javac','mvn','gradle','MSBuild','dotnet','go','python','python3','pytest','test')
+        $sum = [double]0
+        try {
+            foreach ($p in @(Get-Process -Name $names -ErrorAction SilentlyContinue)) {
+                try { $sum += [double]$p.WorkingSet64 } catch { }
+            }
+        } catch { }
+        return $sum
+    }
+    function ConvertTo-MiBLocalJob($bytes) {
+        if ($null -eq $bytes) { return $null }
+        return [math]::Round([double]$bytes / 1048576.0, 1)
+    }
+    try {
+        $preFree = Get-FreeBytesLocalJob
+        $peakProcBytes = [double]0
+        $minFreeBytes = $preFree
+        $samples = 0
+        $startedAt = [DateTime]::UtcNow
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $env:ComSpec
+        $psi.Arguments = '/d /s /c "' + '"' + $cmdFile + '" > "' + $logPath + '" 2>&1' + '"'
+        $psi.WorkingDirectory = $Worktree
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $timedOut = $false
+        try {
+            while (-not $p.WaitForExit(500)) {
+                $samples++
+                $procBytes = Get-ProcBytesLocalJob
+                if ($procBytes -gt $peakProcBytes) { $peakProcBytes = $procBytes }
+                $free = Get-FreeBytesLocalJob
+                if ($null -ne $free) {
+                    if ($null -eq $minFreeBytes -or $free -lt $minFreeBytes) { $minFreeBytes = $free }
+                }
+                if ($sw.Elapsed.TotalSeconds -ge $TimeoutSec) {
+                    $timedOut = $true
+                    try { & taskkill.exe /PID $p.Id /T /F *> $null } catch { }
+                    try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+                    break
+                }
+            }
+            if (-not $p.WaitForExit(5000)) {
+                try { $p.Kill() } catch { }
+                try { [void]$p.WaitForExit(2000) } catch { }
+            }
+        } finally {
+            try { $sw.Stop() } catch { }
+        }
+        $sbProc = Get-ProcBytesLocalJob
+        if ($sbProc -gt $peakProcBytes) { $peakProcBytes = $sbProc }
+        $postFree = Get-FreeBytesLocalJob
+        if ($null -ne $postFree) {
+            if ($null -eq $minFreeBytes -or $postFree -lt $minFreeBytes) { $minFreeBytes = $postFree }
+        }
+        $exitCode = 124
+        if (-not $timedOut) {
+            try { $exitCode = [int]$p.ExitCode } catch { $exitCode = 1 }
+        }
+        try { $p.Dispose() } catch { }
+        $logTail = ''
+        if (Test-Path -LiteralPath $logPath) {
+            try {
+                $lines = @(Get-Content -LiteralPath $logPath -Tail 25 -Encoding UTF8 -ErrorAction SilentlyContinue)
+                $logTail = ($lines -join "`n")
+                if ($logTail.Length -gt 2800) { $logTail = $logTail.Substring($logTail.Length - 2800) }
+            } catch { }
+        }
+        $targetDir = Join-Path $Worktree 'target'
+        $targetMiB = $null
+        if (Test-Path -LiteralPath $targetDir -PathType Container) {
+            try {
+                $sum = (Get-ChildItem -LiteralPath $targetDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+                if ($null -eq $sum) { $sum = 0 }
+                $targetMiB = [math]::Round([double]$sum / 1048576.0, 1)
+            } catch { }
+        }
+        $result = [ordered]@{
+            ok = $true
+            taskId = $TaskId
+            command = $Command
+            exitCode = $exitCode
+            timedOut = $timedOut
+            elapsedSec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+            startedAt = $startedAt.ToString('o')
+            finishedAt = ([DateTime]::UtcNow.ToString('o'))
+            peakProcBytes = [long]$peakProcBytes
+            peakProcMiB = ConvertTo-MiBLocalJob $peakProcBytes
+            preFreeMiB = ConvertTo-MiBLocalJob $preFree
+            minFreeMiB = ConvertTo-MiBLocalJob $minFreeBytes
+            postFreeMiB = ConvertTo-MiBLocalJob $postFree
+            samples = $samples
+            targetDir = $targetDir
+            targetMiB = $targetMiB
+            logPath = $logPath
+            commandFile = $cmdFile
+            resultPath = $resultPath
+            worktree = $Worktree
+            logTail = $logTail
+        }
+        Write-MhJsonFile -Path $resultPath -Object $result
+        return $result
+    } finally {
+        if ($null -eq $oldColor) { Remove-Item Env:CARGO_TERM_COLOR -ErrorAction SilentlyContinue } else { $env:CARGO_TERM_COLOR = $oldColor }
+    }
+}
 
 function Add-MhCargoJobs {
     param([string]$Command, [int]$Jobs)
@@ -2166,15 +2460,37 @@ function Resolve-MhDispatchTaskMetadata {
 }
 
 function Select-MhDispatchHost {
-    param($Meta, $Hosts, $Cfg)
+    param($Meta, $Hosts, $Cfg, [switch]$LocalOnly, [switch]$RemoteOnly, [switch]$SkipSlots, [switch]$NoPreferLocal, [string[]]$PreferredHostNames = @())
     $needMem = [double]$Meta.estimateMiB + [double]$Cfg.reserve_mib
     $needDisk = [double]$Meta.estimateTargetMiB + [double]$Cfg.disk_reserve_mib
     $reasons = New-Object System.Collections.ArrayList
-    $best = $null
-    $bestScore = [double]::MinValue
+    $eligible = New-Object System.Collections.ArrayList
+    if ($LocalOnly -and $RemoteOnly) {
+        [void]$reasons.Add([ordered]@{ host = '*'; reason = 'conflicting_scope' })
+        return [ordered]@{ selected = $null; reasons = @($reasons.ToArray()); needMemMiB = $needMem; needDiskMiB = $needDisk }
+    }
+    $prefSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($pn in @($PreferredHostNames)) {
+        if ($null -ne $pn -and -not [string]::IsNullOrWhiteSpace([string]$pn)) { [void]$prefSet.Add(([string]$pn).Trim()) }
+    }
     foreach ($h in @($Hosts)) {
         $hname = [string](Get-MhProp $h 'name' '')
+        foreach ($w in @(Get-MhArray (Get-MhProp $h 'inventoryWarnings' @()))) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$w)) { [void]$reasons.Add([ordered]@{ host = $hname; reason = [string]$w }) }
+        }
+        $kind = [string](Get-MhProp $h 'kind' '')
+        if ($LocalOnly -and $kind -ne 'local') { continue }
+        if ($RemoteOnly -and $kind -eq 'local') { continue }
         $proj = Find-MhProjectOnHost -HostInfo $h -Selector $Meta.selector
+        if ($null -eq $proj -and $kind -eq 'local') {
+            $repoPath = [string](Get-MhProp $Meta 'repoPath' '')
+            if (-not [string]::IsNullOrWhiteSpace($repoPath) -and (Test-Path -LiteralPath $repoPath -PathType Container)) {
+                $leaf = Split-Path -Leaf $repoPath
+                $projId = [string](Get-MhProp $Meta 'repoKey' '')
+                if ([string]::IsNullOrWhiteSpace($projId)) { $projId = $leaf }
+                $proj = [ordered]@{ projectId = $projId; repoId = ''; displayName = $leaf; path = $repoPath }
+            }
+        }
         if ($null -eq $proj) { [void]$reasons.Add([ordered]@{ host = $hname; reason = 'project_missing' }); continue }
         $plat = [string](Get-MhProp $h 'platform' '')
         if ($plat -ne 'win32') { [void]$reasons.Add([ordered]@{ host = $hname; reason = 'platform_unsupported'; platform = $plat }); continue }
@@ -2190,38 +2506,87 @@ function Select-MhDispatchHost {
             [void]$reasons.Add([ordered]@{ host = $hname; reason = 'insufficient_disk'; diskFreeMiB = [double]$disk; requiredMiB = $needDisk })
             continue
         }
-        $slots = Get-MhActiveSlotCount -HostName $hname
-        if ($slots -ge [int]$Cfg.max_heavy_per_host) {
-            [void]$reasons.Add([ordered]@{ host = $hname; reason = 'slots_busy'; activeSlots = $slots; maxHeavyPerHost = [int]$Cfg.max_heavy_per_host })
-            continue
+        if (-not $SkipSlots) {
+            $slots = Get-MhActiveSlotCount -HostName $hname
+            if ($slots -ge [int]$Cfg.max_heavy_per_host) {
+                [void]$reasons.Add([ordered]@{ host = $hname; reason = 'slots_busy'; activeSlots = $slots; maxHeavyPerHost = [int]$Cfg.max_heavy_per_host })
+                continue
+            }
         }
         $cpu = Get-MhProp $h 'cpuPercent' $null
         $cpuNum = if ($null -ne $cpu) { [double]$cpu } else { 100.0 }
         $score = [double]$avail - ($cpuNum * 0.5)
-        if ($score -gt $bestScore) {
-            $bestScore = $score
-            $best = [ordered]@{
-                host = $h
-                hostName = $hname
-                project = $proj
-                projectId = [string]$proj.projectId
-                availableMiB = [double]$avail
-                diskFreeMiB = [double]$disk
-                cpuPercent = $cpu
-                needMemMiB = $needMem
-                needDiskMiB = $needDisk
-                score = [math]::Round($score, 1)
-                reasons = @()
+        [void]$eligible.Add([ordered]@{
+            host = $h
+            hostKind = $kind
+            hostName = $hname
+            project = $proj
+            projectId = [string]$proj.projectId
+            availableMiB = [double]$avail
+            diskFreeMiB = [double]$disk
+            cpuPercent = $cpu
+            needMemMiB = $needMem
+            needDiskMiB = $needDisk
+            score = [math]::Round($score, 1)
+            reasons = @()
+        })
+    }
+    if ($LocalOnly -and $eligible.Count -eq 0 -and -not ($reasons | Where-Object { $_.host -eq 'local' })) {
+        [void]$reasons.Add([ordered]@{ host = 'local'; reason = 'local_missing' })
+    }
+    $selected = $null
+    $preferLocal = (-not $RemoteOnly) -and (-not $NoPreferLocal) -and (ConvertTo-MhBool (Get-MhProp $Cfg 'prefer_local' $true) $true)
+    if ($eligible.Count -gt 0) {
+        if ($preferLocal) {
+            foreach ($cand in $eligible) {
+                if ($cand.hostKind -eq 'local') { $selected = $cand; break }
+            }
+        }
+        if ($null -eq $selected -and $prefSet.Count -gt 0) {
+            $bestPref = $null
+            $bestPrefScore = [double]::MinValue
+            foreach ($cand in $eligible) {
+                if ($prefSet.Contains($cand.hostName) -and $cand.score -gt $bestPrefScore) {
+                    $bestPrefScore = $cand.score
+                    $bestPref = $cand
+                }
+            }
+            $selected = $bestPref
+        }
+        if ($null -eq $selected) {
+            $bestScore = [double]::MinValue
+            foreach ($cand in $eligible) {
+                if ($cand.score -gt $bestScore) {
+                    $bestScore = $cand.score
+                    $selected = $cand
+                }
             }
         }
     }
-    return [ordered]@{ selected = $best; reasons = @($reasons.ToArray()); needMemMiB = $needMem; needDiskMiB = $needDisk }
+    return [ordered]@{ selected = $selected; reasons = @($reasons.ToArray()); needMemMiB = $needMem; needDiskMiB = $needDisk }
 }
 
 function Get-MhDispatchHosts {
     param($Opts)
     if ($Opts.ContainsKey('probe-file')) { return (Get-MhHostsFromProbeFile -ProbeFile ([string]$Opts['probe-file'])) }
-    return (Get-MhHostInventoryLive -IncludeResources)
+    $repoHint = ''
+    if ($Opts.ContainsKey('repo')) { $repoHint = [string]$Opts['repo'] }
+    if ([string]::IsNullOrWhiteSpace($repoHint) -and $Opts.ContainsKey('path')) { $repoHint = [string]$Opts['path'] }
+    if ([string]::IsNullOrWhiteSpace($repoHint)) { $repoHint = (Get-Location).ProviderPath }
+    try {
+        $hosts = Get-MhHostInventoryLive -IncludeResources
+        $hasLocal = $false
+        foreach ($h in $hosts) { if ([string](Get-MhProp $h 'kind' '') -eq 'local') { $hasLocal = $true; break } }
+        if (-not $hasLocal) {
+            $localEntry = Get-MhLocalHostEntry -RepoPath $repoHint
+            $hosts = @($localEntry) + @($hosts)
+        }
+        return @($hosts)
+    } catch {
+        $localEntry = Get-MhLocalHostEntry -RepoPath $repoHint
+        $localEntry['inventoryWarnings'] = @('orca_unavailable')
+        return @($localEntry)
+    }
 }
 
 function ConvertTo-MhDispatchPlanEntry {
@@ -2244,6 +2609,7 @@ function ConvertTo-MhDispatchPlanEntry {
         eligible = ($null -ne $s)
         host = if ($null -ne $s) { $s.hostName } else { $null }
         hostId = if ($null -ne $s) { [string](Get-MhProp $s.host 'id' '') } else { $null }
+        mode = if ($null -ne $s) { if ($s.hostKind -eq 'local') { 'local' } else { 'remote' } } else { $null }
         availableMiB = if ($null -ne $s) { $s.availableMiB } else { $null }
         diskFreeMiB = if ($null -ne $s) { $s.diskFreeMiB } else { $null }
         cpuPercent = if ($null -ne $s) { $s.cpuPercent } else { $null }
@@ -2254,16 +2620,155 @@ function ConvertTo-MhDispatchPlanEntry {
     }
 }
 
+function Invoke-MhLocalDispatchExecution {
+    param($TaskDef, $Meta, $Selection, $Opts, $Cfg)
+    $hostInfo = $Selection.selected.host
+    $origin = Get-MhOriginIdentity -TaskSlug ([string]$Meta.taskId)
+    $result = [ordered]@{
+        taskId = $Meta.taskId
+        status = 'failed'
+        exitCode = $null
+        host = 'local'
+        hostId = 'local'
+        mode = 'local'
+        projectId = [string]$Selection.selected.projectId
+        branch = $Meta.branch
+        worktreeName = $null
+        worktreePath = $Meta.repoPath
+        remoteBranch = $null
+        preflight = $null
+        job = $null
+        cleanup = [ordered]@{ attempted = $false; reason = 'local_mode' }
+        calibration = $null
+        origin = [ordered]@{ originHost = $origin.originHost; originHostId = $origin.originHostId; originSessionId = $origin.originSessionId; lineageId = $origin.lineageId }
+        error = $null
+        stateFile = $null
+    }
+    $record = [ordered]@{
+        version = 1
+        taskId = [string]$Meta.taskId
+        command = [string]$Meta.command
+        mode = 'local'
+        projectId = [string]$Selection.selected.projectId
+        projectPath = [string]$Meta.repoPath
+        branch = [string]$Meta.branch
+        host = 'local'
+        hostId = 'local'
+        envName = ''
+        worktreeName = ''
+        worktreePath = [string]$Meta.repoPath
+        worktreeBranch = [string]$Meta.branch
+        status = 'created'
+        keepRequested = $false
+        createdAt = (Get-Date).ToString('o')
+        updatedAt = (Get-Date).ToString('o')
+        cleanup = $null
+        originHost = [string]$origin.originHost
+        originHostId = [string]$origin.originHostId
+        originSessionId = [string]$origin.originSessionId
+        lineageId = [string]$origin.lineageId
+    }
+    $recordPath = Save-MhDispatchRecord -Path $null -Record $record
+    $result.stateFile = $recordPath
+    $pre = Invoke-MhPreflight -HostInfo $hostInfo -Path ([string]$Meta.repoPath) -RequireConfig ([bool]$Meta.requireConfig) -RequireFiles @($Meta.requireFiles) -TaskId $Meta.taskId -Purpose ([string]$TaskDef.purpose)
+    $result.preflight = $pre
+    if ($null -eq $pre -or -not (Get-MhProp $pre 'ok' $false)) {
+        $result.status = 'blocked'
+        $result['blocked'] = @(Get-MhArray (Get-MhProp $pre 'blocked' @()))
+        $result['blockedReason'] = 'preflight_blocked'
+        $record.status = 'blocked'
+        $record['blockedReason'] = 'preflight_blocked'
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
+        return $result
+    }
+    $timeoutSec = [int]$Meta.timeoutSec
+    if ($timeoutSec -le 0) { $timeoutSec = [int]$Cfg.default_timeout_sec }
+    $record.status = 'running'
+    $record.updatedAt = (Get-Date).ToString('o')
+    [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
+    $job = $null
+    try {
+        $job = Invoke-MhLocalDispatchJob -Worktree ([string]$Meta.repoPath) -Command ([string]$Meta.command) -TimeoutSec $timeoutSec -TaskId ([string]$Meta.taskId)
+    } catch {
+        $ex = Get-MhErrorFromException $_.Exception
+        $result.status = 'failed'
+        $result.error = [ordered]@{ code = $(if ([int]$ex.Code -gt 0) { [int]$ex.Code } else { 2 }); message = [string]$ex.Message }
+        $record.status = 'failed'
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
+        return $result
+    }
+    if ($null -eq $job) {
+        $result.status = 'failed'
+        $result.error = [ordered]@{ code = 2; message = 'local job returned no result' }
+        $record.status = 'failed'
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
+        return $result
+    }
+    $result.job = $job
+    $exitCode = [int](Get-MhProp $job 'exitCode' 1)
+    $result.exitCode = $exitCode
+    $timedOut = ConvertTo-MhBool (Get-MhProp $job 'timedOut' $false) $false
+    $result['timedOut'] = $timedOut
+    if ($exitCode -eq 0 -and -not $timedOut) {
+        $result.status = 'done'
+        $peakProcMiB = Get-MhProp $job 'peakProcMiB' $null
+        $preFree = Get-MhProp $job 'preFreeMiB' $null
+        $minFree = Get-MhProp $job 'minFreeMiB' $null
+        $freeDrop = $null
+        if ($null -ne $preFree -and $null -ne $minFree) { $freeDrop = [math]::Round([math]::Max(0.0, [double]$preFree - [double]$minFree), 1) }
+        $basis = 0.0
+        if ($null -ne $peakProcMiB -and [double]$peakProcMiB -gt $basis) { $basis = [double]$peakProcMiB }
+        if ($null -ne $freeDrop -and [double]$freeDrop -gt $basis) { $basis = [double]$freeDrop }
+        $estimate = [math]::Ceiling($basis / 64.0) * 64.0
+        if ($estimate -lt 512) { $estimate = 512 }
+        $calEntry = [ordered]@{
+            repoKey = $Meta.repoKey
+            commandKey = (Get-MhNormalizedCommand $Meta.command)
+            toolchain = [string](Get-MhProp $pre 'toolchain' '')
+            ecosystem = [string](Get-MhProp $pre 'ecosystem' '')
+            peakProcMiB = $peakProcMiB
+            hostFreeDropMiB = $freeDrop
+            estimatePeakMiB = [int]$estimate
+            elapsedSec = Get-MhProp $job 'elapsedSec' $null
+            targetMiB = Get-MhProp $job 'targetMiB' $null
+            host = 'local'
+            measuredAt = (Get-Date).ToString('o')
+        }
+        $result.calibration = Save-MhCalibrationEntry -Entry $calEntry
+        $record.status = 'done'
+        $record.cleanup = $result.cleanup
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
+    } else {
+        $result.status = 'failed'
+        $result.error = [ordered]@{ code = 2; message = ('local command failed (exit ' + $exitCode + ')') }
+        $record.status = 'failed'
+        $record.cleanup = $result.cleanup
+        $record.updatedAt = (Get-Date).ToString('o')
+        [void](Save-MhDispatchRecord -Path $recordPath -Record $record)
+    }
+    return $result
+}
+
 function Invoke-MhDispatchTaskExecution {
     param($TaskDef, $Meta, $Selection, $Opts, $Cfg)
     $hostInfo = $Selection.selected.host
+    if (([string]$Selection.selected.hostKind -eq 'local') -or [string]::IsNullOrWhiteSpace([string]$hostInfo['envName'])) {
+        return (Invoke-MhLocalDispatchExecution -TaskDef $TaskDef -Meta $Meta -Selection $Selection -Opts $Opts -Cfg $Cfg)
+    }
     $project = $Selection.selected.project
+    $origin = Get-MhOriginIdentity -TaskSlug ([string]$Meta.taskId)
+    $originOut = [ordered]@{ originHost = [string]$origin.originHost; originHostId = [string]$origin.originHostId; originSessionId = [string]$origin.originSessionId; lineageId = [string]$origin.lineageId }
     $result = [ordered]@{
         taskId = $Meta.taskId
         status = 'failed'
         exitCode = $null
         host = $Selection.selected.hostName
         hostId = [string]$Selection.selected.host.id
+        mode = 'remote'
         projectId = $Selection.selected.projectId
         branch = $Meta.branch
         worktreeName = ('offload-' + (ConvertTo-MhSlug $Meta.taskId 30))
@@ -2273,6 +2778,7 @@ function Invoke-MhDispatchTaskExecution {
         job = $null
         cleanup = $null
         calibration = $null
+        origin = $originOut
         error = $null
         stateFile = $null
     }
@@ -2282,10 +2788,17 @@ function Invoke-MhDispatchTaskExecution {
     $wt = New-MhRemoteWorktree -HostInfo $hostInfo -Project $project -Branch ([string]$branchInfo.branch) -Name $wtName -Cfg $Cfg
     $result.worktreePath = $wt.path
     $result.remoteBranch = $wt.branch
+    $delegationMarker = $null
+    try {
+        $dm = Save-MhRemoteDelegationMarker -HostInfo $hostInfo -WorktreePath ([string]$wt.path) -Origin $origin -TaskSlug ([string]$Meta.taskId) -TaskBranch ([string]$wt.branch)
+        $delegationMarker = [string](Get-MhProp $dm 'path' '')
+        $result['delegationMarker'] = $delegationMarker
+    } catch { $result['delegationMarkerError'] = $_.Exception.Message }
     $record = [ordered]@{
         version = 1
         taskId = [string]$Meta.taskId
         command = [string]$Meta.command
+        mode = 'remote'
         projectId = [string]$project.projectId
         projectPath = [string](Get-MhProp $project 'path' '')
         branch = [string]$branchInfo.branch
@@ -2300,6 +2813,11 @@ function Invoke-MhDispatchTaskExecution {
         createdAt = (Get-Date).ToString('o')
         updatedAt = (Get-Date).ToString('o')
         cleanup = $null
+        originHost = [string]$origin.originHost
+        originHostId = [string]$origin.originHostId
+        originSessionId = [string]$origin.originSessionId
+        lineageId = [string]$origin.lineageId
+        delegationMarker = $delegationMarker
     }
     $recordPath = Save-MhDispatchRecord -Path $null -Record $record
     $result.stateFile = $recordPath
@@ -2385,13 +2903,30 @@ function Invoke-MhDispatchTaskExecution {
 }
 
 function Invoke-MhDispatchCommand {
-    param($Opts, $Cfg)
+    param($Opts, $Cfg, $HostsOverride = $null)
     $execute = $Opts.ContainsKey('execute')
     if ($Opts.ContainsKey('plan')) { $execute = $false }
+    $localFlag = $Opts.ContainsKey('local')
+    $remoteFlag = $Opts.ContainsKey('remote')
+    if ($localFlag -and $remoteFlag) { Fail-Mh 2 '--local and --remote are mutually exclusive' }
     $defs = Get-MhDispatchTaskDefinitions -Opts $Opts -Cfg $Cfg
-    $hosts = Get-MhDispatchHosts -Opts $Opts
+    $hosts = $HostsOverride
+    if ($null -eq $hosts) { $hosts = Get-MhDispatchHosts -Opts $Opts }
     $metas = New-Object System.Collections.ArrayList
     foreach ($d in $defs) { [void]$metas.Add((Resolve-MhDispatchTaskMetadata -TaskDef $d -Opts $Opts -Hosts $hosts -Cfg $Cfg)) }
+    $metaLocalOnly = @()
+    $metaRemoteOnly = @()
+    $metaDelegated = @()
+    foreach ($m in $metas) {
+        $dctx = Get-MhDelegatedContextForPaths -RepoPath ([string]$m.repoPath)
+        $isDelegated = ($null -ne $dctx)
+        if ($isDelegated -and $remoteFlag) {
+            Fail-Mh 2 'delegated_loop_blocked: delegated worktree or session cannot dispatch to remote hosts' @{ repo = [string]$m.repoPath; originHost = [string](Get-MhProp $dctx 'originHost' ''); lineageId = [string](Get-MhProp $dctx 'lineageId' '') }
+        }
+        $metaLocalOnly += ($localFlag -or $isDelegated)
+        $metaRemoteOnly += $remoteFlag
+        $metaDelegated += $isDelegated
+    }
     $waitSec = 0
     if ($Opts.ContainsKey('wait-sec')) {
         try { $waitSec = [int]$Opts['wait-sec'] } catch { Fail-Mh 2 'invalid --wait-sec value' }
@@ -2403,7 +2938,10 @@ function Invoke-MhDispatchCommand {
     if (-not $execute) {
         $plan = New-Object System.Collections.ArrayList
         for ($i = 0; $i -lt $metas.Count; $i++) {
-            $sel = Select-MhDispatchHost -Meta $metas[$i] -Hosts $hosts -Cfg $Cfg
+            $sel = Select-MhDispatchHost -Meta $metas[$i] -Hosts $hosts -Cfg $Cfg -LocalOnly:$metaLocalOnly[$i] -RemoteOnly:$metaRemoteOnly[$i]
+            if ($metaDelegated[$i] -and $null -eq $sel.selected) {
+                Add-MhSelectionReason -Selection $sel -HostName 'local' -Reason 'delegated_local_only'
+            }
             [void]$plan.Add((ConvertTo-MhDispatchPlanEntry -Meta $metas[$i] -Selection $sel -TaskDef $defs[$i]))
         }
         $entries = @($plan.ToArray())
@@ -2418,7 +2956,7 @@ function Invoke-MhDispatchCommand {
         $waited = 0
         $swWait = [System.Diagnostics.Stopwatch]::StartNew()
         while ($true) {
-            $sel = Select-MhDispatchHost -Meta $meta -Hosts $hosts -Cfg $Cfg
+            $sel = Select-MhDispatchHost -Meta $meta -Hosts $hosts -Cfg $Cfg -LocalOnly:$metaLocalOnly[$i] -RemoteOnly:$metaRemoteOnly[$i]
             if ($null -ne $sel.selected) { break }
             if ($swWait.Elapsed.TotalSeconds -ge $waitSec) { break }
             Start-Sleep -Milliseconds $pollMs
@@ -2426,6 +2964,7 @@ function Invoke-MhDispatchCommand {
         }
         $waited = [math]::Round($swWait.Elapsed.TotalSeconds, 1)
         if ($null -eq $sel.selected) {
+            if ($metaDelegated[$i]) { Add-MhSelectionReason -Selection $sel -HostName 'local' -Reason 'delegated_local_only' }
             $planEntry = ConvertTo-MhDispatchPlanEntry -Meta $meta -Selection $sel -TaskDef $def
             $blocked = [ordered]@{
                 taskId = $meta.taskId; status = 'no_eligible_host'; exitCode = 5; waitedSec = $waited
@@ -2641,7 +3180,7 @@ function Wait-MhRemoteAgentReady {
 }
 
 function New-MhHandoffBrief {
-    param([string]$Slug, [string]$Subject, $TargetHost, $Project, [string]$Branch, $Wt, [string]$UserBriefPath, [string]$Handle, [string]$Model = '', [string]$Effort = '')
+    param([string]$Slug, [string]$Subject, $TargetHost, $Project, [string]$Branch, $Wt, [string]$UserBriefPath, [string]$Handle, [string]$Model = '', [string]$Effort = '', $Origin = $null, [switch]$Reuse)
     if ([string]::IsNullOrWhiteSpace($UserBriefPath) -or -not (Test-Path -LiteralPath $UserBriefPath -PathType Leaf)) {
         Fail-Mh 2 'handoff requires --brief-file <path> containing the task continuation brief'
     }
@@ -2650,7 +3189,11 @@ function New-MhHandoffBrief {
     $hit = Get-MhSensitiveHit $userText
     if ($null -ne $hit) { Fail-Mh 3 ("handoff_blocked: brief looks like it contains a secret ($hit); sanitize it before sending") @{ reason = $hit } }
     $envLabel = [string]$TargetHost.name
-    $lines = @(
+    $originHost = [string](Get-MhProp $Origin 'originHost' '')
+    $originSession = [string](Get-MhProp $Origin 'originSessionId' '')
+    $lineage = [string](Get-MhProp $Origin 'lineageId' '')
+    $lines = New-Object System.Collections.ArrayList
+    foreach ($l in @(
         ('# 跨机交接简报 · ' + $Slug),
         '',
         ('- 目标主机：' + $envLabel),
@@ -2660,6 +3203,8 @@ function New-MhHandoffBrief {
         ('- 远端工作树：' + [string]$Wt.path),
         ('- 远端实际分支：' + [string]$Wt.branch),
         ('- 远端终端 handle：' + $Handle),
+        ('- 发起主机与会话：' + $originHost + ' / ' + $originSession + ' / lineage=' + $lineage),
+        ('- 委派模式：' + $(if ($Reuse) { '复用登记窗口' } else { '新建独立窗口' })),
         '',
         '## 任务简报正文',
         '',
@@ -2668,16 +3213,22 @@ function New-MhHandoffBrief {
         '---',
         '',
         '## Orca 回执协议（必须执行）',
-        '',
+        ''
+    )) { [void]$lines.Add($l) }
+    if ($Reuse) {
+        [void]$lines.Add('0. 本窗口是本技能登记的复用窗口。接管新任务前先确认当前工作树干净；执行 `git fetch origin` 并切换到新任务分支（例如 `git checkout -B <remoteBranch> origin/' + $Branch + '`）；若工作树不干净或切换失败，不要自行新建窗口，立即 reply `ACK handoff ' + $Slug + ' BLOCKED: <原因>` 并停止。')
+    }
+    foreach ($l in @(
         ('1. 收到本交接后、开始工作前，先运行 `orca orchestration check --terminal ' + $Handle + ' --json` 读取消息；找到 type/type=handoff 的消息 id（msg_...）。'),
         ('2. 立即运行 `orca orchestration reply --id <消息id> --body "ACK handoff ' + $Slug + ': <一句话复述目标与第一步>"`，再开始工作。'),
         '3. 不要只在终端打印确认或答复；只有通过 orchestration reply 发出，发起方才能收到回执。',
-        '4. 工作过程中遇到阻塞、需要用户决定或完成任务，使用 orchestration reply 回报；不要擅自 push master 或执行部署/发布。',
-        '5. Git 规则：master 只能本地提交/合并；push master 与部署必须由用户当前轮确认；禁止对 master force/reset/delete；只允许在非 master 分支自动提交/推送。',
-        '6. 远端是完整开发环境：缺少测试配置可按仓库模板/示例自建；缺少真实敏感依赖文件时先停下来通过 reply 通知用户补全，不要伪造或外传密钥。',
+        '4. 你是本次任务的委派执行方：不得把同一任务再次 dispatch / handoff 到其它主机（尤其禁止派回来源主机或来源会话）；禁止未经用户确认反向往回派发。请直接在本工作树执行；资源不足、环境阻塞或需要用户决定时，通过 orchestration reply 报告。',
+        '5. 工作过程中遇到阻塞、需要用户决定或完成任务，使用 orchestration reply 回报；不要擅自 push master 或执行部署/发布。',
+        '6. Git 规则：master 只能本地提交/合并；push master 与部署必须由用户当前轮确认；禁止对 master force/reset/delete；只允许在非 master 分支自动提交/推送。',
+        '7. 远端是完整开发环境：缺少测试配置可按仓库模板/示例自建；缺少真实敏感依赖文件时先停下来通过 reply 通知用户补全，不要伪造或外传密钥。',
         ''
-    )
-    return ($lines -join "`n")
+    )) { [void]$lines.Add($l) }
+    return ($lines.ToArray() -join "`n")
 }
 
 function Wait-MhHandoffAck {
@@ -2762,36 +3313,239 @@ function Save-MhHandoffRecord {
     return $path
 }
 
+function Save-MhHandoffRecordUpdate {
+    param([string]$ExistingPath, [string]$Slug, $Record)
+    if (-not [string]::IsNullOrWhiteSpace($ExistingPath)) {
+        Write-MhJsonFile -Path $ExistingPath -Object $Record
+        return $ExistingPath
+    }
+    return (Save-MhHandoffRecord -Slug $Slug -Record $Record)
+}
+
+function ConvertTo-MhComparablePath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return '' }
+    return (($Path.Trim() -replace '\\', '/') -replace '/+$', '').ToLowerInvariant()
+}
+
+function Get-MhOrcaResultList {
+    param([string[]]$Arguments, [string]$Key)
+    try {
+        $r = Invoke-MhOrcaJson -Arguments $Arguments -TimeoutMs 60000
+        if ($null -eq $r -or -not $r.Ok) { return $null }
+        $res = Get-MhProp $r.Raw 'result' $null
+        $arr = Get-MhProp $res $Key $null
+        if ($null -eq $arr) { return ,@() }
+        return ,@(Get-MhArray $arr)
+    } catch { return $null }
+}
+
+function Find-MhReusableHandoffWindow {
+    param($Target, $Project, $Cfg)
+    if ($null -eq $Target -or $null -eq $Project) { return $null }
+    $envName = [string](Get-MhProp $Target 'envName' '')
+    if ([string]::IsNullOrWhiteSpace($envName)) { return $null }
+    $projectId = [string](Get-MhProp $Project 'projectId' '')
+    if ([string]::IsNullOrWhiteSpace($projectId)) { return $null }
+    $dir = Join-Path (Get-MhHomeDir) 'handoff\records'
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) { return $null }
+    $candidates = New-Object System.Collections.ArrayList
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File -ErrorAction SilentlyContinue)) {
+        $rec = $null
+        try { $rec = Read-MhJsonFile $f.FullName } catch { continue }
+        if ($null -eq $rec) { continue }
+        if ([string](Get-MhProp $rec 'status' '') -ne 'acked') { continue }
+        if (-not [string]::Equals([string](Get-MhProp $rec 'projectId' ''), $projectId, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $recEnv = [string](Get-MhProp $rec 'targetEnv' '')
+        $recHost = [string](Get-MhProp $rec 'targetHost' '')
+        $recId = [string](Get-MhProp $rec 'targetId' '')
+        $targetMatch = ([string]::Equals($recEnv, $envName, [System.StringComparison]::OrdinalIgnoreCase)) -or
+            ([string]::Equals($recHost, [string](Get-MhProp $Target 'name' ''), [System.StringComparison]::OrdinalIgnoreCase)) -or
+            ([string]::Equals($recId, [string](Get-MhProp $Target 'id' ''), [System.StringComparison]::OrdinalIgnoreCase))
+        if (-not $targetMatch) { continue }
+        if ([string]::IsNullOrWhiteSpace([string](Get-MhProp $rec 'worktreePath' ''))) { continue }
+        if ([string]::IsNullOrWhiteSpace([string](Get-MhProp $rec 'termHandle' ''))) { continue }
+        $cl = Get-MhProp $rec 'cleanup' $null
+        if ($null -ne $cl) {
+            $clStatus = [string](Get-MhProp $cl 'status' '')
+            if ($clStatus -in @('cleaned', 'already_absent')) { continue }
+            if (ConvertTo-MhBool (Get-MhProp $cl 'worktreeRemoved' $false) $false) { continue }
+        }
+        $ts = [string](Get-MhProp $rec 'ackedAt' (Get-MhProp $rec 'updatedAt' (Get-MhProp $rec 'createdAt' '')))
+        [void]$candidates.Add([ordered]@{ path = $f.FullName; record = $rec; sortKey = $ts })
+    }
+    if ($candidates.Count -eq 0) { return $null }
+    $sorted = @($candidates.ToArray() | Sort-Object -Property @{ Expression = { $_.sortKey }; Descending = $true })
+    $terms = Get-MhOrcaResultList -Arguments @('terminal', 'list', '--environment', $envName, '--json') -Key 'terminals'
+    if ($null -eq $terms) { return $null }
+    $agents = Get-MhOrcaResultList -Arguments @('agent', 'list', '--environment', $envName, '--json') -Key 'agents'
+    if ($null -eq $agents) { return $null }
+    $wts = Get-MhOrcaResultList -Arguments @('worktree', 'list', '--environment', $envName, '--json') -Key 'worktrees'
+    if ($null -eq $wts) { return $null }
+    foreach ($cand in $sorted) {
+        $rec = $cand.record
+        $handle = [string](Get-MhProp $rec 'termHandle' '')
+        $wtPath = ConvertTo-MhComparablePath ([string](Get-MhProp $rec 'worktreePath' ''))
+        $term = $null
+        foreach ($t in $terms) {
+            if ([string]::Equals([string](Get-MhProp $t 'handle' ''), $handle, [System.StringComparison]::OrdinalIgnoreCase)) { $term = $t; break }
+        }
+        if ($null -eq $term) { continue }
+        if ([string](Get-MhProp $term 'verdict' '') -ne 'live') { continue }
+        if (ConvertTo-MhBool (Get-MhProp $term 'orphaned' $false) $false) { continue }
+        $writableVal = Get-MhProp $term 'writable' $null
+        if ($null -ne $writableVal -and -not (ConvertTo-MhBool $writableVal $false)) { continue }
+        $connected = Get-MhProp $term 'connected' $null
+        if ($null -ne $connected -and -not (ConvertTo-MhBool $connected $false)) { continue }
+        $wt = $null
+        foreach ($w in $wts) {
+            if ([string]::Equals((ConvertTo-MhComparablePath ([string](Get-MhProp $w 'path' ''))), $wtPath, [System.StringComparison]::OrdinalIgnoreCase)) { $wt = $w; break }
+        }
+        if ($null -eq $wt) { continue }
+        if (ConvertTo-MhBool (Get-MhProp $wt 'isMainWorktree' $false) $false) { continue }
+        if (ConvertTo-MhBool (Get-MhProp $wt 'isPinned' $false) $false) { continue }
+        if (ConvertTo-MhBool (Get-MhProp $wt 'isArchived' $false) $false) { continue }
+        if (-not [string]::Equals([string](Get-MhProp $wt 'workspaceStatus' ''), 'clean', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        $otherLive = $false
+        foreach ($t2 in $terms) {
+            if ([string]::Equals([string](Get-MhProp $t2 'handle' ''), $handle, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+            if ([string]::Equals((ConvertTo-MhComparablePath ([string](Get-MhProp $t2 'worktreePath' ''))), $wtPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $v2 = [string](Get-MhProp $t2 'verdict' '')
+                if ($v2 -ne 'exited') { $otherLive = $true; break }
+            }
+        }
+        if ($otherLive) { continue }
+        $recWtRaw = [string](Get-MhProp $rec 'worktreePath' '')
+        $wtId = [string](Get-MhProp $wt 'id' '')
+        $tabId = [string](Get-MhProp $term 'tabId' '')
+        $leafId = [string](Get-MhProp $term 'leafId' '')
+        $paneKey = if (-not [string]::IsNullOrWhiteSpace($tabId) -and -not [string]::IsNullOrWhiteSpace($leafId)) { $tabId + ':' + $leafId } else { '' }
+        $matchedAgents = New-Object System.Collections.ArrayList
+        foreach ($a in $agents) {
+            if (Test-MhAgentMatchesResource -Agent $a -WorktreePath $recWtRaw -WorktreeId $wtId -TermHandle $handle -Terminal $term) {
+                [void]$matchedAgents.Add($a)
+            }
+        }
+        if ($matchedAgents.Count -lt 1) { continue }
+        $allIdle = $true
+        $ag = $matchedAgents[0]
+        foreach ($ma in $matchedAgents) {
+            $mState = ([string](Get-MhProp $ma 'state' '')).ToLowerInvariant()
+            $mMain = ([string](Get-MhProp $ma 'mainAgentState' '')).ToLowerInvariant()
+            if ($mState -ne 'done' -or (-not [string]::IsNullOrWhiteSpace($mMain) -and $mMain -ne 'done')) { $allIdle = $false; break }
+        }
+        if (-not $allIdle) { continue }
+        $dirtyState = Get-MhCleanupWorktreeDirtyState -HostInfo $Target -WorktreePath $recWtRaw
+        if ($null -eq $dirtyState -or -not (ConvertTo-MhBool (Get-MhProp $dirtyState 'ok' $false) $false) -or (ConvertTo-MhBool (Get-MhProp $dirtyState 'dirty' $true) $true)) { continue }
+        $agId = [string](Get-MhProp $ag 'orcaSessionId' '')
+        $otherActive = $false
+        foreach ($a2 in $agents) {
+            $a2Id = [string](Get-MhProp $a2 'orcaSessionId' '')
+            if (-not [string]::IsNullOrWhiteSpace($agId) -and $a2Id -eq $agId) { continue }
+            $sameWt = $false
+            if (-not [string]::IsNullOrWhiteSpace($wtId) -and [string](Get-MhProp $a2 'worktreeId' '') -eq $wtId) { $sameWt = $true }
+            if (-not $sameWt) {
+                $aw = [string](Get-MhProp $a2 'workspace' (Get-MhProp $a2 'worktreePath' ''))
+                if ([string]::Equals((ConvertTo-MhComparablePath $aw), $wtPath, [System.StringComparison]::OrdinalIgnoreCase)) { $sameWt = $true }
+            }
+            if (-not $sameWt) { continue }
+            $s2 = ([string](Get-MhProp $a2 'state' '')).ToLowerInvariant()
+            if ($s2 -in @('working', 'blocked', 'waiting')) { $otherActive = $true; break }
+            if ([string]::IsNullOrWhiteSpace($s2) -or (@('done', 'idle') -notcontains $s2)) { $otherActive = $true; break }
+        }
+        if ($otherActive) { continue }
+        return [ordered]@{
+            recordPath = [string]$cand.path
+            record = $rec
+            termHandle = $handle
+            tabId = $tabId
+            leafId = $leafId
+            paneKey = $paneKey
+            agentId = $agId
+            worktreePath = [string](Get-MhProp $rec 'worktreePath' '')
+            worktreeName = [string](Get-MhProp $rec 'worktreeName' '')
+        }
+    }
+    return $null
+}
+
 function Invoke-MhHandoffOne {
     param($Opts, $Cfg)
     $repoPath = if ($Opts.ContainsKey('repo')) { [string]$Opts['repo'] } else { (Get-Location).ProviderPath }
+    $snap = Get-MhGitSnapshot -RepoPath $repoPath
+    $delegated = Get-MhDelegatedContextForPaths -RepoPath $snap.repoPath
+    if ($null -ne $delegated) {
+        Fail-Mh 2 'delegated_loop_blocked: delegated worktree or session cannot create another handoff' @{ repo = [string]$snap.repoPath; originHost = [string](Get-MhProp $delegated 'originHost' ''); lineageId = [string](Get-MhProp $delegated 'lineageId' '') }
+    }
+    $planOnly = $Opts.ContainsKey('plan')
     $slug = if ($Opts.ContainsKey('slug')) { [string]$Opts['slug'] } else { '' }
     if ([string]::IsNullOrWhiteSpace($slug)) {
-        $snapForSlug = Get-MhGitSnapshot -RepoPath $repoPath
-        $slug = (ConvertTo-MhSlug ([string]$snapForSlug.currentBranch)) + '-' + (Get-Date).ToString('yyyyMMdd')
+        $slug = (ConvertTo-MhSlug ([string]$snap.currentBranch)) + '-' + (Get-Date).ToString('yyyyMMdd')
     }
-    $targetName = [string]$Opts['target']
-    if ([string]::IsNullOrWhiteSpace($targetName)) { Fail-Mh 2 'handoff requires --target <paired environment name or id>' }
-    $hosts = Get-MhHostInventoryLive -NoResources
-    $target = $null
-    foreach ($h in @($hosts)) {
-        if ([string]::IsNullOrWhiteSpace([string]$h.envName)) { continue }
-        if ([string]::Equals([string]$h.name, $targetName, [System.StringComparison]::OrdinalIgnoreCase) -or [string]::Equals([string]$h.id, $targetName, [System.StringComparison]::OrdinalIgnoreCase)) { $target = $h; break }
-    }
-    if ($null -eq $target) { Fail-Mh 2 "handoff target is not a paired remote environment: $targetName" }
-    $snap = Get-MhGitSnapshot -RepoPath $repoPath
+    $origin = Get-MhOriginIdentity -TaskSlug $slug
     $selector = ''
     if ($Opts.ContainsKey('project')) { $selector = [string]$Opts['project'] }
     if ([string]::IsNullOrWhiteSpace($selector)) {
         try { $selector = [string](Find-MhLocalProjectId -LocalRepo $snap.repoPath) } catch { $selector = '' }
     }
     if ([string]::IsNullOrWhiteSpace($selector)) { $selector = Split-Path -Leaf $snap.repoPath }
-    $targetProject = Find-MhProjectOnHost -HostInfo $target -Selector $selector
-    if ($null -eq $targetProject) {
-        Fail-Mh 2 "target host '$($target.name)' has no project matching '$selector'" @{ target = $target.name; selector = $selector }
+    $reusePolicy = ConvertTo-MhBool (Get-MhProp $Cfg 'reuse_idle_windows' $true) $true
+    if ($Opts.ContainsKey('no-reuse-idle') -or $Opts.ContainsKey('new-window')) { $reusePolicy = $false }
+    $targetName = [string]$Opts['target']
+    if ([string]::IsNullOrWhiteSpace($targetName)) { Fail-Mh 2 'handoff requires --target <paired environment name or id or auto>' }
+    $target = $null
+    $targetProject = $null
+    $reuseCandidate = $null
+    if ([string]::Equals($targetName, 'auto', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $hosts = @()
+        try { $hosts = Get-MhHostInventoryLive -IncludeResources } catch {
+            Fail-Mh 2 ('handoff --target auto requires Orca host inventory: ' + $_.Exception.Message)
+        }
+        $needWinMiB = [double]$Cfg.reserve_mib + [double]$Cfg.window_estimate_mib
+        $candidates = New-Object System.Collections.ArrayList
+        foreach ($h in $hosts) {
+            if ([string]::IsNullOrWhiteSpace([string](Get-MhProp $h 'envName' ''))) { continue }
+            if ([string](Get-MhProp $h 'platform' '') -ne 'win32') { continue }
+            $p = Find-MhProjectOnHost -HostInfo $h -Selector $selector
+            if ($null -eq $p) { continue }
+            $avail = Get-MhProp $h 'availableMiB' $null
+            if ($null -eq $avail -or [double]$avail -lt $needWinMiB) { continue }
+            $cpu = Get-MhProp $h 'cpuPercent' $null
+            $cpuNum = if ($null -ne $cpu) { [double]$cpu } else { 100.0 }
+            $score = [double]$avail - ($cpuNum * 0.5)
+            $rc = $null
+            if ($reusePolicy) { $rc = Find-MhReusableHandoffWindow -Target $h -Project $p -Cfg $Cfg }
+            [void]$candidates.Add([ordered]@{ host = $h; project = $p; score = $score; reuse = $rc })
+        }
+        if ($candidates.Count -eq 0) {
+            Fail-Mh 5 'no eligible remote host for handoff' @{ selector = $selector; requiredAvailableMiB = $needWinMiB }
+        }
+        $withReuse = @($candidates.ToArray() | Where-Object { $null -ne $_.reuse })
+        $pool = if ($withReuse.Count -gt 0) { $withReuse } else { @($candidates.ToArray()) }
+        $best = $null
+        $bestScore = [double]::MinValue
+        foreach ($c in $pool) {
+            if ($c.score -gt $bestScore) { $bestScore = $c.score; $best = $c }
+        }
+        $target = $best.host
+        $targetProject = $best.project
+        $reuseCandidate = $best.reuse
+    } else {
+        $hosts = Get-MhHostInventoryLive -NoResources
+        foreach ($h in @($hosts)) {
+            if ([string]::IsNullOrWhiteSpace([string]$h.envName)) { continue }
+            if ([string]::Equals([string]$h.name, $targetName, [System.StringComparison]::OrdinalIgnoreCase) -or [string]::Equals([string]$h.id, $targetName, [System.StringComparison]::OrdinalIgnoreCase)) { $target = $h; break }
+        }
+        if ($null -eq $target) { Fail-Mh 2 "handoff target is not a paired remote environment: $targetName" }
+        $targetProject = Find-MhProjectOnHost -HostInfo $target -Selector $selector
+        if ($null -eq $targetProject) {
+            Fail-Mh 2 "target host '$($target.name)' has no project matching '$selector'" @{ target = $target.name; selector = $selector }
+        }
+        if ($reusePolicy) {
+            $reuseCandidate = Find-MhReusableHandoffWindow -Target $target -Project $targetProject -Cfg $Cfg
+        }
     }
     $branchInput = if ($Opts.ContainsKey('branch')) { [string]$Opts['branch'] } else { '' }
-    $planOnly = $Opts.ContainsKey('plan')
     $readyTimeout = [int]$Cfg.handoff_ready_timeout_sec
     if ($Opts.ContainsKey('ready-timeout-sec')) { try { $readyTimeout = [int]$Opts['ready-timeout-sec'] } catch { Fail-Mh 2 'invalid --ready-timeout-sec' } }
     $ackTimeout = [int]$Cfg.handoff_ack_timeout_sec
@@ -2804,14 +3558,30 @@ function Invoke-MhHandoffOne {
     $reqFiles = if ($Opts.ContainsKey('require-file')) { @(Get-MhArray $Opts['require-file']) } else { @() }
     $model = if ($Opts.ContainsKey('model')) { [string]$Opts['model'] } else { '' }
     $effort = if ($Opts.ContainsKey('effort')) { [string]$Opts['effort'] } else { '' }
+    $originOut = [ordered]@{ originHost = [string]$origin.originHost; originHostId = [string]$origin.originHostId; originSessionId = [string]$origin.originSessionId; lineageId = [string]$origin.lineageId }
     if ($planOnly) {
         $scan = Get-MhHandoffDirtyScan -RepoRoot $snap.repoPath
         $branchPlan = if ([string]::IsNullOrWhiteSpace($branchInput)) { 'handoff/' + (ConvertTo-MhSlug $slug 30) + '-<timestamp>' } else { $branchInput }
+        $reuseWindowOut = $null
+        if ($null -ne $reuseCandidate) {
+            $rrec = Get-MhProp $reuseCandidate 'record' $null
+            $reuseWindowOut = [ordered]@{
+                recordPath = [string](Get-MhProp $reuseCandidate 'recordPath' '')
+                termHandle = [string](Get-MhProp $reuseCandidate 'termHandle' '')
+                worktreePath = [string](Get-MhProp $reuseCandidate 'worktreePath' '')
+                worktreeName = [string](Get-MhProp $reuseCandidate 'worktreeName' '')
+                targetEnv = if ($null -ne $rrec) { [string](Get-MhProp $rrec 'targetEnv' '') } else { '' }
+                reuseCount = if ($null -ne $rrec) { [int](Get-MhProp $rrec 'reuseCount' 0) } else { 0 }
+            }
+        }
         return @{ ExitCode = 0; Output = [ordered]@{
             ok = $true; command = 'handoff'; dryRun = $true; slug = $slug; target = [string]$target.name; projectId = [string]$targetProject.projectId
             projectPath = [string]$targetProject.path; localBranch = [string]$snap.currentBranch; plannedBranch = $branchPlan
             dirty = [bool]$scan.dirty; dirtyFileCount = [int]$scan.fileCount; dirtyFiles = @($scan.files); blocked = @($scan.blocked)
-            requiresBriefFile = (-not $Opts.ContainsKey('brief-file')); wouldLaunchAgent = $true
+            requiresBriefFile = (-not $Opts.ContainsKey('brief-file')); wouldLaunchAgent = ($null -eq $reuseCandidate)
+            wouldCreateWorktree = ($null -eq $reuseCandidate)
+            reusePolicy = $reusePolicy; wouldReuseWindow = ($null -ne $reuseCandidate); reuseWindow = $reuseWindowOut
+            origin = $originOut
         } }
     }
     $briefCheck = $briefFile
@@ -2819,66 +3589,128 @@ function Invoke-MhHandoffOne {
         Fail-Mh 2 'handoff requires --brief-file <path>'
     }
     $br = New-MhHandoffBranch -RepoPath $snap.repoPath -Slug $slug -Branch $branchInput -Cfg $Cfg
-    $wtName = 'handoff-' + (ConvertTo-MhSlug $slug 30) + '-' + (Get-Date).ToString('HHmmss')
-    $wt = New-MhRemoteWorktree -HostInfo $target -Project $targetProject -Branch ([string]$br.branch) -Name $wtName -Cfg $Cfg
-    $record = [ordered]@{
-        slug = $slug
-        status = 'worktree_created'
-        targetHost = [string]$target.name
-        targetId = [string]$target.id
-        targetEnv = [string]$target.envName
-        projectId = [string]$targetProject.projectId
-        branch = [string]$br.branch
-        commit = [string]$br.commit
-        wipCommit = [bool]$br.wipCommit
-        dirtyFileCount = [int]$br.dirtyFileCount
-        worktreeName = $wtName
-        worktreePath = [string]$wt.path
-        remoteBranch = [string]$wt.branch
-        termHandle = $null
-        readySeen = $false
-        messageId = $null
-        briefPath = $null
-        ack = $null
-        ackTimedOut = $false
-        ackViaTerminalOnly = $false
-        createdAt = (Get-Date).ToString('o')
+    $isReuse = ($null -ne $reuseCandidate)
+    $recordPath = ''
+    if ($isReuse) {
+        $old = $reuseCandidate.record
+        $recordPath = [string]$reuseCandidate.recordPath
+        $record = [ordered]@{
+            version = 1
+            slug = $slug
+            status = 'worktree_created'
+            targetHost = [string](Get-MhProp $old 'targetHost' ([string]$target.name))
+            targetId = [string](Get-MhProp $old 'targetId' ([string]$target.id))
+            targetEnv = [string](Get-MhProp $old 'targetEnv' ([string]$target.envName))
+            projectId = [string]$targetProject.projectId
+            repoPath = [string]$snap.repoPath
+            branch = [string]$br.branch
+            commit = [string]$br.commit
+            wipCommit = [bool]$br.wipCommit
+            dirtyFileCount = [int]$br.dirtyFileCount
+            worktreeName = [string]$reuseCandidate.worktreeName
+            worktreePath = [string]$reuseCandidate.worktreePath
+            remoteBranch = [string]$br.branch
+            termHandle = [string]$reuseCandidate.termHandle
+            readySeen = $true
+            reused = $true
+            reuseCount = ([int](Get-MhProp $old 'reuseCount' 0) + 1)
+            firstSlug = [string](Get-MhProp $old 'slug' $slug)
+            previousBranch = [string](Get-MhProp $old 'remoteBranch' '')
+            messageId = $null
+            briefPath = $null
+            ack = $null
+            ackTimedOut = $false
+            ackViaTerminalOnly = $false
+            createdAt = [string](Get-MhProp $old 'createdAt' (Get-Date).ToString('o'))
+            updatedAt = (Get-Date).ToString('o')
+            reusedAt = (Get-Date).ToString('o')
+            lastTaskSlug = $slug
+            lastTaskBranch = [string]$br.branch
+            originHost = [string]$origin.originHost
+            originHostId = [string]$origin.originHostId
+            originSessionId = [string]$origin.originSessionId
+            lineageId = [string]$origin.lineageId
+        }
+        $wt = [ordered]@{ path = [string]$reuseCandidate.worktreePath; branch = [string]$br.branch; name = [string]$reuseCandidate.worktreeName; host = [string]$target.name; projectId = [string]$targetProject.projectId }
+        $handle = [string]$reuseCandidate.termHandle
+    } else {
+        $wtName = 'handoff-' + (ConvertTo-MhSlug $slug 30) + '-' + (Get-Date).ToString('HHmmss')
+        $wt = New-MhRemoteWorktree -HostInfo $target -Project $targetProject -Branch ([string]$br.branch) -Name $wtName -Cfg $Cfg
+        $record = [ordered]@{
+            version = 1
+            slug = $slug
+            status = 'worktree_created'
+            targetHost = [string]$target.name
+            targetId = [string]$target.id
+            targetEnv = [string]$target.envName
+            projectId = [string]$targetProject.projectId
+            repoPath = [string]$snap.repoPath
+            branch = [string]$br.branch
+            commit = [string]$br.commit
+            wipCommit = [bool]$br.wipCommit
+            dirtyFileCount = [int]$br.dirtyFileCount
+            worktreeName = $wtName
+            worktreePath = [string]$wt.path
+            remoteBranch = [string]$wt.branch
+            termHandle = $null
+            readySeen = $false
+            reused = $false
+            reuseCount = 0
+            messageId = $null
+            briefPath = $null
+            ack = $null
+            ackTimedOut = $false
+            ackViaTerminalOnly = $false
+            createdAt = (Get-Date).ToString('o')
+            updatedAt = (Get-Date).ToString('o')
+            originHost = [string]$origin.originHost
+            originHostId = [string]$origin.originHostId
+            originSessionId = [string]$origin.originSessionId
+            lineageId = [string]$origin.lineageId
+        }
+        $handle = ''
     }
-    $pre = $null
     try {
         $pre = Invoke-MhPreflight -HostInfo $target -Path ([string]$wt.path) -RequireConfig $requireConfig -RequireFiles $reqFiles -TaskId $slug -Purpose ('handoff ' + $slug)
         $record['preflight'] = $pre
         if ($null -eq $pre -or -not (Get-MhProp $pre 'ok' $false)) {
             $record.status = 'blocked'
             $record['blocked'] = @(Get-MhArray (Get-MhProp $pre 'blocked' @()))
-            $stateFile = Save-MhHandoffRecord -Slug $slug -Record $record
-            $record['stateFile'] = $stateFile
-            return @{ ExitCode = 3; Output = [ordered]@{ ok = $false; command = 'handoff'; exitCode = 3; status = 'blocked'; blocked = $record.blocked; preflight = $pre; branch = $br.branch; worktreePath = [string]$wt.path; stateFile = $stateFile; record = $record } }
+            $record.updatedAt = (Get-Date).ToString('o')
+            $recordPath = Save-MhHandoffRecordUpdate -ExistingPath $recordPath -Slug $slug -Record $record
+            $record['stateFile'] = $recordPath
+            return @{ ExitCode = 3; Output = [ordered]@{ ok = $false; command = 'handoff'; exitCode = 3; status = 'blocked'; blocked = $record.blocked; preflight = $pre; branch = $br.branch; worktreePath = [string]$wt.path; stateFile = $recordPath; record = $record } }
         }
-        $launchArgs = @('agent', 'launch', '--agent', 'claude', '--environment', [string]$target.envName, '--worktree', ('path:' + [string]$wt.path), '--surface', 'terminal', '--prompt', 'Reply with exactly HANDOFF_READY and nothing else. Do not call any tools yet. Then wait for an Orca handoff message and follow its receipt instructions.', '--json')
-        if (-not [string]::IsNullOrWhiteSpace($model)) { $launchArgs += @('--model', $model) }
-        if (-not [string]::IsNullOrWhiteSpace($effort)) { $launchArgs += @('--effort', $effort) }
-        $lr = Invoke-MhOrcaJson -Arguments $launchArgs -TimeoutMs 120000
-        if (-not $lr.Ok) {
-            Fail-Mh 2 ('orca agent launch failed: ' + [string](Get-MhProp (Get-MhProp $lr.Raw 'error') 'message' '')) @{ target = $target.name; worktree = [string]$wt.path }
+        $markerRes = Save-MhRemoteDelegationMarker -HostInfo $target -WorktreePath ([string]$wt.path) -Origin $origin -TaskSlug $slug -TaskBranch ([string]$br.branch)
+        $record['delegationMarker'] = [string]$markerRes.path
+        if (-not $isReuse) {
+            $delegatedPrompt = 'Reply with exactly HANDOFF_READY and nothing else. Do not call any tools yet. You are the delegated executor; do not re-dispatch or handoff this task to other hosts. Then wait for an Orca handoff message and follow its receipt instructions.'
+            $launchArgs = @('agent', 'launch', '--agent', 'claude', '--environment', [string]$target.envName, '--worktree', ('path:' + [string]$wt.path), '--surface', 'terminal', '--prompt', $delegatedPrompt, '--json')
+            if (-not [string]::IsNullOrWhiteSpace($model)) { $launchArgs += @('--model', $model) }
+            if (-not [string]::IsNullOrWhiteSpace($effort)) { $launchArgs += @('--effort', $effort) }
+            $lr = Invoke-MhOrcaJson -Arguments $launchArgs -TimeoutMs 120000
+            if (-not $lr.Ok) {
+                Fail-Mh 2 ('orca agent launch failed: ' + [string](Get-MhProp (Get-MhProp $lr.Raw 'error') 'message' '')) @{ target = $target.name; worktree = [string]$wt.path }
+            }
+            $lres = Get-MhProp $lr.Raw 'result' $null
+            $outcome = Get-MhProp $lres 'outcome' $null
+            $kind = [string](Get-MhProp $outcome 'kind' '')
+            $handle = [string](Get-MhProp $outcome 'handle' '')
+            if ([string]::IsNullOrWhiteSpace($handle)) { $handle = [string](Get-MhProp $lres 'handle' '') }
+            if ([string]::IsNullOrWhiteSpace($handle)) {
+                $termObj = Get-MhProp $lres 'terminal' $null
+                $handle = [string](Get-MhProp $termObj 'handle' '')
+            }
+            if ([string]::IsNullOrWhiteSpace($handle) -or (-not [string]::IsNullOrWhiteSpace($kind) -and $kind -ne 'terminal')) {
+                Fail-Mh 2 ("orca agent launch did not return a terminal handle (kind=$kind)") @{ raw = $lres }
+            }
+            $record.termHandle = $handle
+            $record.status = 'agent_launched'
+            $record.updatedAt = (Get-Date).ToString('o')
+            $ready = Wait-MhRemoteAgentReady -HostInfo $target -Handle $handle -TimeoutSec $readyTimeout
+            $record.readySeen = [bool]$ready.ready
         }
-        $lres = Get-MhProp $lr.Raw 'result' $null
-        $outcome = Get-MhProp $lres 'outcome' $null
-        $kind = [string](Get-MhProp $outcome 'kind' '')
-        $handle = [string](Get-MhProp $outcome 'handle' '')
-        if ([string]::IsNullOrWhiteSpace($handle)) { $handle = [string](Get-MhProp $lres 'handle' '') }
-        if ([string]::IsNullOrWhiteSpace($handle)) {
-            $termObj = Get-MhProp $lres 'terminal' $null
-            $handle = [string](Get-MhProp $termObj 'handle' '')
-        }
-        if ([string]::IsNullOrWhiteSpace($handle) -or (-not [string]::IsNullOrWhiteSpace($kind) -and $kind -ne 'terminal')) {
-            Fail-Mh 2 ("orca agent launch did not return a terminal handle (kind=$kind)") @{ raw = $lres }
-        }
-        $record.termHandle = $handle
-        $record.status = 'agent_launched'
-        $ready = Wait-MhRemoteAgentReady -HostInfo $target -Handle $handle -TimeoutSec $readyTimeout
-        $record.readySeen = [bool]$ready.ready
-        $briefText = New-MhHandoffBrief -Slug $slug -Subject $subject -TargetHost $target -Project $targetProject -Branch ([string]$br.branch) -Wt $wt -UserBriefPath $briefFile -Handle $handle -Model $model -Effort $effort
+        $briefText = New-MhHandoffBrief -Slug $slug -Subject $subject -TargetHost $target -Project $targetProject -Branch ([string]$br.branch) -Wt $wt -UserBriefPath $briefFile -Handle $handle -Model $model -Effort $effort -Origin $origin -Reuse:$isReuse
         $briefDir = Ensure-MhDir (Join-Path (Get-MhHomeDir) 'handoff\briefs')
         $briefPath = Join-Path $briefDir ((ConvertTo-MhSlug $slug 30) + '-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.md')
         Write-MhTextFile -Path $briefPath -Text $briefText
@@ -2893,6 +3725,14 @@ function Invoke-MhHandoffOne {
         if ([string]::IsNullOrWhiteSpace($msgId)) { $msgId = [string](Get-MhProp $sendResult 'id' '') }
         $record.messageId = $msgId
         $record.status = 'sent'
+        $record.updatedAt = (Get-Date).ToString('o')
+        if ($isReuse) {
+            $record['lastReuseMessageId'] = $msgId
+            $record['lastReuseBriefPath'] = $briefPath
+            $record['lastReuseSentAt'] = (Get-Date).ToString('o')
+        }
+        $recordPath = Save-MhHandoffRecordUpdate -ExistingPath $recordPath -Slug $slug -Record $record
+        $record['stateFile'] = $recordPath
         $localHandle = ''
         if ($Opts.ContainsKey('local-handle')) { $localHandle = [string]$Opts['local-handle'] }
         elseif (-not [string]::IsNullOrWhiteSpace($env:ORCA_TERMINAL_HANDLE)) { $localHandle = [string]$env:ORCA_TERMINAL_HANDLE }
@@ -2905,20 +3745,27 @@ function Invoke-MhHandoffOne {
         if ($ack.ackTimedOut) {
             $record.status = 'needs_attention'
             $record['terminalTail'] = $ack.terminalTail
-            $stateFile = Save-MhHandoffRecord -Slug $slug -Record $record
-            $record['stateFile'] = $stateFile
-            return @{ ExitCode = 6; Output = [ordered]@{ ok = $false; command = 'handoff'; exitCode = 6; status = 'needs_attention'; record = $record; ack = $ack; stateFile = $stateFile } }
+            $record.updatedAt = (Get-Date).ToString('o')
+            $recordPath = Save-MhHandoffRecordUpdate -ExistingPath $recordPath -Slug $slug -Record $record
+            $record['stateFile'] = $recordPath
+            return @{ ExitCode = 6; Output = [ordered]@{ ok = $false; command = 'handoff'; exitCode = 6; status = 'needs_attention'; record = $record; ack = $ack; stateFile = $recordPath } }
         }
         $record.status = 'acked'
         $record['ackedAt'] = (Get-Date).ToString('o')
-        $stateFile = Save-MhHandoffRecord -Slug $slug -Record $record
-        $record['stateFile'] = $stateFile
-        return @{ ExitCode = 0; Output = [ordered]@{ ok = $true; command = 'handoff'; exitCode = 0; status = 'acked'; record = $record; ack = $ack; stateFile = $stateFile } }
+        $record.updatedAt = (Get-Date).ToString('o')
+        if ($isReuse) { $record['lastReuseAckedAt'] = [string]$record['ackedAt'] }
+        $recordPath = Save-MhHandoffRecordUpdate -ExistingPath $recordPath -Slug $slug -Record $record
+        $record['stateFile'] = $recordPath
+        return @{ ExitCode = 0; Output = [ordered]@{ ok = $true; command = 'handoff'; exitCode = 0; status = 'acked'; reused = $isReuse; record = $record; ack = $ack; stateFile = $recordPath } }
     } catch {
         $ex = Get-MhErrorFromException $_.Exception
         $record.status = 'error'
         $record['error'] = [ordered]@{ code = $ex.Code; message = $ex.Message; detail = $ex.Detail }
-        try { $record['stateFile'] = Save-MhHandoffRecord -Slug $slug -Record $record } catch { }
+        $record.updatedAt = (Get-Date).ToString('o')
+        try {
+            $recordPath = Save-MhHandoffRecordUpdate -ExistingPath $recordPath -Slug $slug -Record $record
+            $record['stateFile'] = $recordPath
+        } catch { }
         throw
     }
 }
@@ -3234,7 +4081,11 @@ function ConvertTo-MhBatchPlanOutput {
             autoDeps = @($t.autoDeps)
             files = @($t.files)
             target = [string]$t.target
+            targetHost = [string](Get-MhProp $t 'targetHost' '')
+            targetEnv = [string](Get-MhProp $t 'targetEnv' '')
+            selectionReason = [string](Get-MhProp $t 'selectionReason' '')
             project = [string]$t.project
+            projectId = [string](Get-MhProp $t 'projectId' '')
             baseBranch = [string]$t.baseBranch
             model = [string]$t.model
             effort = [string]$t.effort
@@ -3318,18 +4169,77 @@ function Get-MhWorkerRepoSelector {
     return [string](Get-MhProp $Project 'projectId' '')
 }
 
+function Resolve-MhBatchAutoTarget {
+    param($Task, $Hosts, $Cfg, [string]$BatchRepo, [string]$DefaultProject)
+    $selector = [string]$Task.project
+    if ([string]::IsNullOrWhiteSpace($selector)) { $selector = $DefaultProject }
+    if ([string]::IsNullOrWhiteSpace($selector)) {
+        try { $selector = [string](Find-MhLocalProjectId -LocalRepo $BatchRepo) } catch { $selector = '' }
+    }
+    if ([string]::IsNullOrWhiteSpace($selector)) { Fail-Mh 2 "batch task $($Task.id): target auto requires --project or task.project" }
+    $metaAuto = [ordered]@{ taskId = [string]$Task.id; selector = $selector; repoPath = $BatchRepo; estimateMiB = [math]::Ceiling([double]$Cfg.window_estimate_mib); estimateTargetMiB = 0 }
+    $candHosts = @($Hosts | Where-Object {
+        if ([string](Get-MhProp $_ 'kind' '') -eq 'local') { $null -ne (Find-MhProjectOnHost -HostInfo $_ -Selector $selector) }
+        else { $true }
+    })
+    $selAuto = Select-MhDispatchHost -Meta $metaAuto -Hosts $candHosts -Cfg $Cfg -SkipSlots
+    if ($null -eq $selAuto.selected) {
+        Fail-Mh 5 "batch task $($Task.id): no eligible host for target auto" @{ taskId = [string]$Task.id; selector = $selector; reasons = @($selAuto.reasons) }
+    }
+    $hostInfo = $selAuto.selected.host
+    $proj = $selAuto.selected.project
+    if ($null -eq $proj) { $proj = Find-MhProjectOnHost -HostInfo $hostInfo -Selector $selector }
+    if ($null -eq $proj) { Fail-Mh 5 "batch task $($Task.id): target auto project missing on selected host" @{ taskId = [string]$Task.id; selector = $selector } }
+    return [ordered]@{
+        host = $hostInfo
+        project = $proj
+        selector = $selector
+        hostKind = [string]$selAuto.selected.hostKind
+        reasons = @($selAuto.reasons)
+    }
+}
+
 function Invoke-MhBatchCommand {
     param($Opts, $Cfg)
+    $batchRepo = if ($Opts.ContainsKey('repo')) { [string]$Opts['repo'] } else { '' }
+    if ([string]::IsNullOrWhiteSpace($batchRepo)) { $batchRepo = (Get-Location).ProviderPath }
+    $dctx = Get-MhDelegatedContextForPaths -RepoPath $batchRepo
+    if ($null -ne $dctx) {
+        Fail-Mh 2 'delegated_loop_blocked: delegated worktree or session cannot start a batch orchestration' @{ repo = $batchRepo; originHost = [string](Get-MhProp $dctx 'originHost' ''); lineageId = [string](Get-MhProp $dctx 'lineageId' '') }
+    }
     if (-not $Opts.ContainsKey('tasks-file')) { Fail-Mh 2 'batch requires --tasks-file <json>' }
     $plan = Get-MhBatchPlan -Opts $Opts -Cfg $Cfg
     $execute = $Opts.ContainsKey('execute')
     if ($Opts.ContainsKey('plan')) { $execute = $false }
-    if (-not $execute) { return @{ ExitCode = 0; Output = (ConvertTo-MhBatchPlanOutput -Plan $plan -DryRun $true) } }
+    if (-not $execute) {
+        $planAuto = ($Opts.ContainsKey('target') -and [string]::Equals([string]$Opts['target'], 'auto', [System.StringComparison]::OrdinalIgnoreCase))
+        foreach ($t0 in @($plan.tasks)) {
+            if ([string]::IsNullOrWhiteSpace([string]$t0.target) -and $Opts.ContainsKey('target')) { $t0.target = [string]$Opts['target'] }
+            if ([string]::IsNullOrWhiteSpace([string]$t0.project) -and $Opts.ContainsKey('project')) { $t0.project = [string]$Opts['project'] }
+            if ([string]::Equals([string]$t0.target, 'auto', [System.StringComparison]::OrdinalIgnoreCase)) { $planAuto = $true }
+        }
+        if ($planAuto) {
+            $hosts = Get-MhInventory -Opts $Opts -IncludeResources
+            foreach ($t in @($plan.tasks)) {
+                if (-not [string]::Equals([string]$t.target, 'auto', [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                $selInfo = Resolve-MhBatchAutoTarget -Task $t -Hosts $hosts -Cfg $Cfg -BatchRepo $batchRepo -DefaultProject ([string]$Opts['project'])
+                $selHost = $selInfo.host
+                $t['targetHost'] = [string]$selHost.name
+                $t['targetId'] = [string]$selHost.id
+                $t['targetEnv'] = [string]$selHost.envName
+                $t['selectionReason'] = [string]$selInfo.hostKind
+                $t['projectId'] = [string]$selInfo.project.projectId
+                $t['resolvedProject'] = [string]$selInfo.selector
+            }
+        }
+        return @{ ExitCode = 0; Output = (ConvertTo-MhBatchPlanOutput -Plan $plan -DryRun $true) }
+    }
     $resume = $Opts.ContainsKey('resume')
     $runId = ''
     $stateDir = Ensure-MhDir (Join-Path (Get-MhHomeDir) 'batch')
     $stateFile = $null
     $tasks = @($plan.tasks)
+    $batchOrigin = Get-MhOriginIdentity
     $objective = [string]$plan.objective
     if ($resume) {
         if (-not $Opts.ContainsKey('run-id')) { Fail-Mh 2 'batch --resume requires --run-id <id>' }
@@ -3342,7 +4252,9 @@ function Invoke-MhBatchCommand {
         if ($tasks.Count -eq 0) { Fail-Mh 2 'batch state has no tasks' }
     } else {
         # Validate targets/projects and create the Run and Tasks.
-        $hosts = Get-MhHostInventoryLive -NoResources
+        $anyAuto = ($Opts.ContainsKey('target') -and [string]::Equals([string]$Opts['target'], 'auto', [System.StringComparison]::OrdinalIgnoreCase))
+        foreach ($t0 in $tasks) { if ([string]::Equals([string]$t0.target, 'auto', [System.StringComparison]::OrdinalIgnoreCase)) { $anyAuto = $true } }
+        if ($anyAuto) { $hosts = Get-MhInventory -Opts $Opts -IncludeResources } else { $hosts = Get-MhInventory -Opts $Opts }
         $createdTasks = New-Object System.Collections.ArrayList
         $objText = if ([string]::IsNullOrWhiteSpace([string]$Opts['objective'])) { [string]$plan.objective } else { [string]$Opts['objective'] }
         $objective = $objText
@@ -3362,15 +4274,24 @@ function Invoke-MhBatchCommand {
             if ([string]::IsNullOrWhiteSpace([string]$t.model) -and $Opts.ContainsKey('model')) { $t.model = [string]$Opts['model'] }
             if ([string]::IsNullOrWhiteSpace([string]$t.effort) -and $Opts.ContainsKey('effort')) { $t.effort = [string]$Opts['effort'] }
             if ([string]::IsNullOrWhiteSpace([string]$t.target)) { Fail-Mh 2 "batch task $($t.id) has no target host (use --target or task.target)" }
-            $targetHost = $null
-            foreach ($h in @($hosts)) {
-                if ([string]::Equals([string]$h.name, [string]$t.target, [System.StringComparison]::OrdinalIgnoreCase) -or [string]::Equals([string]$h.id, [string]$t.target, [System.StringComparison]::OrdinalIgnoreCase)) { $targetHost = $h; break }
-            }
-            if ($null -eq $targetHost) { Fail-Mh 2 "batch task $($t.id): target host not found: $($t.target)" }
             $selector = [string]$t.project
             if ([string]::IsNullOrWhiteSpace($selector)) { $selector = [string]$Opts['project'] }
+            $targetHost = $null
             $proj = $null
-            if (-not [string]::IsNullOrWhiteSpace($selector)) { $proj = Find-MhProjectOnHost -HostInfo $targetHost -Selector $selector }
+            if ([string]::Equals([string]$t.target, 'auto', [System.StringComparison]::OrdinalIgnoreCase)) {
+                $selInfo = Resolve-MhBatchAutoTarget -Task $t -Hosts $hosts -Cfg $Cfg -BatchRepo $batchRepo -DefaultProject ([string]$Opts['project'])
+                $targetHost = $selInfo.host
+                $proj = $selInfo.project
+                $selector = [string]$selInfo.selector
+                $t.target = [string]$targetHost.name
+                $t['selectionReason'] = [string]$selInfo.hostKind
+            } else {
+                foreach ($h in @($hosts)) {
+                    if ([string]::Equals([string]$h.name, [string]$t.target, [System.StringComparison]::OrdinalIgnoreCase) -or [string]::Equals([string]$h.id, [string]$t.target, [System.StringComparison]::OrdinalIgnoreCase)) { $targetHost = $h; break }
+                }
+                if ($null -ne $targetHost -and -not [string]::IsNullOrWhiteSpace($selector)) { $proj = Find-MhProjectOnHost -HostInfo $targetHost -Selector $selector }
+            }
+            if ($null -eq $targetHost) { Fail-Mh 2 "batch task $($t.id): target host not found: $($t.target)" }
             if ($null -eq $proj) { Fail-Mh 2 "batch task $($t.id): project '$selector' not found on host '$($targetHost.name)'" }
             $t['targetHost'] = [string]$targetHost.name
             $t['targetId'] = [string]$targetHost.id
@@ -3378,8 +4299,16 @@ function Invoke-MhBatchCommand {
             $t['projectId'] = [string]$proj.projectId
             $t['repoSelector'] = Get-MhWorkerRepoSelector -Project $proj
             $t['baseBranch'] = if ([string]::IsNullOrWhiteSpace([string]$t.baseBranch) -and $Opts.ContainsKey('base-branch')) { [string]$Opts['base-branch'] } else { [string]$t.baseBranch }
+            $t['originHost'] = [string]$batchOrigin.originHost
+            $t['originHostId'] = [string]$batchOrigin.originHostId
+            $t['originSessionId'] = [string]$batchOrigin.originSessionId
+            $t['lineageId'] = [string]$batchOrigin.lineageId
             $specPath = Join-Path $specDir ((ConvertTo-MhSlug ([string]$t.id) 24) + '-' + (Get-MhShortHash ([string]$t.id + ':' + $runId)) + '.md')
-            Write-MhTextFile -Path $specPath -Text ([string]$t.spec)
+            $delegationNote = "`n`n## 多机会话身份与委派边界`n" +
+                "- 你是多机协同技能派发的独立委派 worker（任务 " + [string]$t.id + "；originHost=" + [string]$batchOrigin.originHost + "；originSessionId=" + [string]$batchOrigin.originSessionId + "；lineageId=" + [string]$batchOrigin.lineageId + "）。`n" +
+                "- 不得调用 yang-multi-host-collab 的 dispatch、handoff、batch 或 coordinate 把本任务或其中任何部分再派发到其他主机（尤其不得回派始发主机）。`n" +
+                "- 请直接在当前工作树完成并汇报；若被阻塞，通过 Orca worker 状态/回复报告并停止，不要转派。`n"
+            Write-MhTextFile -Path $specPath -Text ([string]$t.spec + $delegationNote)
             $t['specPath'] = $specPath
         }
         foreach ($tid in @($plan.order)) {
@@ -3483,6 +4412,34 @@ function Invoke-MhBatchCommand {
                     Set-MhObjectProperty -Object $t -Name 'launchedAt' -Value ((Get-Date).ToString('o'))
                     $t.status = 'dispatched'
                     [void]$launchedThisCall.Add([ordered]@{ taskId = [string]$t.id; orcaTaskId = [string]$t.orcaTaskId; dispatchId = $did; host = [string]$t.target; worktreeName = $wName })
+                    # Best-effort delegation marker in the new remote worker worktree.
+                    $markerHost = $null
+                    if ($null -ne $hosts) {
+                        foreach ($hh in @($hosts)) {
+                            if ($null -eq $hh) { continue }
+                            if ([string]::Equals([string](Get-MhProp $hh 'name' ''), [string]$t.target, [System.StringComparison]::OrdinalIgnoreCase) -or
+                                [string]::Equals([string](Get-MhProp $hh 'id' ''), [string]$t.target, [System.StringComparison]::OrdinalIgnoreCase)) { $markerHost = $hh; break }
+                        }
+                    }
+                    if ($null -ne $markerHost -and -not [string]::IsNullOrWhiteSpace([string](Get-MhProp $markerHost 'envName' ''))) {
+                        try {
+                            $mEnv = [string]$markerHost.envName
+                            $wlist = Get-MhOrcaResultList -Arguments @('worktree', 'list', '--environment', $mEnv, '--json') -Key 'worktrees'
+                            if ($null -ne $wlist) {
+                                foreach ($w in @($wlist)) {
+                                    $wn = [string](Get-MhProp $w 'displayName' (Get-MhProp $w 'name' ''))
+                                    if (-not [string]::Equals($wn, $wName, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+                                    $wp = [string](Get-MhProp $w 'path' '')
+                                    if ([string]::IsNullOrWhiteSpace($wp)) { break }
+                                    try {
+                                        $mk = Save-MhRemoteDelegationMarker -HostInfo $markerHost -WorktreePath $wp -Origin $batchOrigin -TaskSlug ([string]$t.id) -TaskBranch ([string](Get-MhProp $t 'baseBranch' ''))
+                                        Set-MhObjectProperty -Object $t -Name 'delegationMarker' -Value ([string](Get-MhProp $mk 'path' ''))
+                                    } catch { Set-MhObjectProperty -Object $t -Name 'delegationMarkerError' -Value $_.Exception.Message }
+                                    break
+                                }
+                            }
+                        } catch { }
+                    }
                 }
             } catch {
                 $t.launchError = $_.Exception.Message
@@ -3540,6 +4497,341 @@ function Invoke-MhBatchCommand {
     $out['status'] = $statusSummary
     if ($wait) { $out['waitedSec'] = [math]::Round($sw.Elapsed.TotalSeconds, 1) }
     return @{ ExitCode = $code; Output = $out }
+}
+
+function Get-MhCoordinateResourceSummary {
+    param($Hosts)
+    $out = New-Object System.Collections.ArrayList
+    foreach ($h in @($Hosts)) {
+        [void]$out.Add([ordered]@{
+            name = [string](Get-MhProp $h 'name' '')
+            kind = [string](Get-MhProp $h 'kind' '')
+            platform = [string](Get-MhProp $h 'platform' '')
+            availableMiB = Get-MhProp $h 'availableMiB' $null
+            cpuPercent = Get-MhProp $h 'cpuPercent' $null
+            diskFreeMiB = Get-MhProp $h 'diskFreeMiB' $null
+            source = [string](Get-MhProp $h 'source' '')
+            warning = Get-MhProp $h 'warning' $null
+        })
+    }
+    return @($out.ToArray())
+}
+
+function Invoke-MhCoordinateCommand {
+    param($Opts, $Cfg)
+    $repoRaw = if ($Opts.ContainsKey('repo')) { [string]$Opts['repo'] } else { '' }
+    if ([string]::IsNullOrWhiteSpace($repoRaw)) { Fail-Mh 2 'coordinate requires --repo <path>' }
+    $repoPath = $repoRaw
+    if (-not (Test-Path -LiteralPath $repoPath -PathType Container)) { Fail-Mh 2 "coordinate repo path does not exist: $repoPath" }
+    $repoPath = (Resolve-Path -LiteralPath $repoPath).ProviderPath
+    $execute = $Opts.ContainsKey('execute')
+    $localFlag = $Opts.ContainsKey('local')
+    $remoteFlag = $Opts.ContainsKey('remote')
+    if ($localFlag -and $remoteFlag) { Fail-Mh 2 '--local and --remote are mutually exclusive' }
+    $dctx = Get-MhDelegatedContextForPaths -RepoPath $repoPath
+    $delegated = ($null -ne $dctx)
+    if ($delegated -and $remoteFlag) {
+        Fail-Mh 2 'delegated_loop_blocked: delegated worktree or session cannot dispatch to remote hosts' @{ repo = $repoPath; originHost = [string](Get-MhProp $dctx 'originHost' ''); lineageId = [string](Get-MhProp $dctx 'lineageId' '') }
+    }
+    $requestText = ''
+    if ($Opts.ContainsKey('request-file')) {
+        $rf = [string]$Opts['request-file']
+        if ([string]::IsNullOrWhiteSpace($rf) -or -not (Test-Path -LiteralPath $rf -PathType Leaf)) { Fail-Mh 2 "coordinate request file not found: $rf" }
+        $requestText = Read-MhTextFile $rf
+    }
+    if ($Opts.ContainsKey('request')) {
+        $rv = [string]$Opts['request']
+        if (-not [string]::IsNullOrWhiteSpace($rv)) {
+            if ([string]::IsNullOrWhiteSpace($requestText)) { $requestText = $rv } else { $requestText = $requestText + "`n" + $rv }
+        }
+    }
+    $commandText = if ($Opts.ContainsKey('command')) { ([string]$Opts['command']).Trim() } else { '' }
+    if ([string]::IsNullOrWhiteSpace($requestText) -and [string]::IsNullOrWhiteSpace($commandText)) {
+        Fail-Mh 2 'coordinate requires --request, --request-file or --command'
+    }
+    $kindRaw = if ($Opts.ContainsKey('kind')) { ([string]$Opts['kind']).Trim().ToLowerInvariant() } else { 'auto' }
+    if ($kindRaw -eq 'pure-command') { $kindRaw = 'command' }
+    if ($kindRaw -eq 'needs-reasoning') { $kindRaw = 'reasoning' }
+    if (@('auto', 'command', 'reasoning', 'batch', 'confirm', 'local') -notcontains $kindRaw) { Fail-Mh 2 "unknown coordinate --kind: $kindRaw" }
+    $kind = $kindRaw
+    $reasonCode = ''
+    $route = $null
+    if ($kindRaw -eq 'auto') {
+        $classifyText = if (-not [string]::IsNullOrWhiteSpace($requestText)) { $requestText } elseif (-not [string]::IsNullOrWhiteSpace($commandText)) { $commandText } else { '' }
+        if (-not [string]::IsNullOrWhiteSpace($classifyText)) {
+            try { $route = Get-MhRouteDecision -Request $classifyText -RepoPath $repoPath -Cfg $Cfg } catch { $route = $null }
+        }
+        if ($null -ne $route) {
+            switch ([string]$route.kind) {
+                'pure-command' { $kind = 'command' }
+                'needs-reasoning' { $kind = 'reasoning' }
+                'batch' { $kind = 'batch' }
+                'confirm' { $kind = 'confirm' }
+                default {
+                    if (-not [string]::IsNullOrWhiteSpace($commandText)) { $kind = 'command' }
+                    else { $kind = 'local'; $reasonCode = 'needs_classification' }
+                }
+            }
+        } else {
+            if (-not [string]::IsNullOrWhiteSpace($commandText)) { $kind = 'command' }
+            else { $kind = 'local'; $reasonCode = 'needs_classification' }
+        }
+    }
+    if ($kind -eq 'command' -and [string]::IsNullOrWhiteSpace($commandText)) {
+        if ($null -eq $route) { $route = Get-MhRouteDecision -Request $requestText -RepoPath $repoPath -Cfg $Cfg }
+        if ($null -ne $route -and -not [string]::IsNullOrWhiteSpace([string]$route.command)) { $commandText = [string]$route.command }
+        else { $commandText = $requestText.Trim() }
+    }
+    if ($kind -eq 'confirm') {
+        return @{ ExitCode = 10; Output = [ordered]@{
+            ok = $false; command = 'coordinate'; dryRun = (-not $execute); kind = 'confirm'; action = 'confirm'; host = $null
+            reasonCode = 'confirmation_required'; reasons = @(); resources = @()
+            message = 'This operation needs explicit confirmation in the current turn.'
+        } }
+    }
+    if ($kind -eq 'local') {
+        $rcLocal = if (-not [string]::IsNullOrWhiteSpace($reasonCode)) { $reasonCode } else { 'local_kind' }
+        return @{ ExitCode = 0; Output = [ordered]@{
+            ok = $true; command = 'coordinate'; dryRun = (-not $execute); kind = 'local'; action = 'local'; host = 'local'
+            reasonCode = $rcLocal; reasons = @(); resources = @()
+        } }
+    }
+    if ($kind -eq 'batch' -and $delegated) {
+        Fail-Mh 2 'delegated_loop_blocked: delegated worktree or session cannot start a batch orchestration' @{ repo = $repoPath; originHost = [string](Get-MhProp $dctx 'originHost' ''); lineageId = [string](Get-MhProp $dctx 'lineageId' '') }
+    }
+    $hosts = @(Get-MhDispatchHosts -Opts $Opts)
+    $resources = @(Get-MhCoordinateResourceSummary -Hosts $hosts)
+    if ($kind -eq 'command') {
+        $dopts = @{}
+        foreach ($k in @('command', 'repo', 'project', 'branch', 'jobs', 'timeout-sec', 'require-config', 'no-require-config', 'require-file', 'probe-file', 'local', 'remote', 'wait-sec', 'poll-ms', 'keep-worktree', 'confirm')) {
+            if ($Opts.ContainsKey($k)) { $dopts[$k] = $Opts[$k] }
+        }
+        $dopts['command'] = $commandText
+        $dopts['repo'] = $repoPath
+        if ($execute) { $dopts['execute'] = $true }
+        if ($execute -and -not $dopts.ContainsKey('wait-sec')) { $dopts['wait-sec'] = [string](Get-MhProp $Cfg 'passive_wait_sec' 0) }
+        if ($delegated) { $dopts['local'] = $true; $dopts.Remove('remote') }
+        $dres = Invoke-MhDispatchCommand -Opts $dopts -Cfg $Cfg -HostsOverride $hosts
+        $dout = $dres.Output
+        $entry = $null
+        $listKey = if ($execute) { 'results' } else { 'tasks' }
+        $entries = @(Get-MhArray (Get-MhProp $dout $listKey @()))
+        if ($entries.Count -gt 0) { $entry = $entries[0] }
+        $hostName = if ($null -ne $entry) { [string](Get-MhProp $entry 'host' '') } else { '' }
+        $reasonsArr = @()
+        if ($null -ne $entry) { $reasonsArr = @(Get-MhArray (Get-MhProp $entry 'reasons' @())) }
+        $action = 'dispatch'
+        $exitCode = 0
+        $rc = ''
+        if ($execute) {
+            $exitCode = [int]$dres.ExitCode
+            if ($exitCode -eq 0) { $action = 'dispatch' }
+            elseif ($exitCode -eq 3 -or $exitCode -eq 5) { $action = 'blocked' }
+            else { $action = 'failed' }
+        } else {
+            $eligible = ($null -ne $entry -and (ConvertTo-MhBool (Get-MhProp $entry 'eligible' $false) $false))
+            if ($eligible) { $action = 'dispatch' } else { $action = 'blocked'; $exitCode = 5 }
+        }
+        if ($delegated -and $action -ne 'failed') {
+            $rc = 'delegated_local_only'
+        } elseif ($action -eq 'dispatch') {
+            if ($localFlag) { $rc = 'explicit_local' }
+            elseif ($remoteFlag) { $rc = 'explicit_remote' }
+            elseif ($hostName -eq 'local') { $rc = 'local_preferred' }
+            else { $rc = 'best_available_host' }
+        } elseif ($exitCode -eq 3) { $rc = 'preflight_blocked' }
+        elseif ($action -eq 'failed') { $rc = 'dispatch_failed' }
+        else { $rc = 'no_eligible_host' }
+        if ($action -eq 'blocked' -and $delegated) {
+            $hasDelegatedReason = $false
+            foreach ($rr in @($reasonsArr)) { if ([string](Get-MhProp $rr 'reason' '') -eq 'delegated_local_only') { $hasDelegatedReason = $true } }
+            if (-not $hasDelegatedReason) { $reasonsArr = @($reasonsArr) + @([ordered]@{ host = 'local'; reason = 'delegated_local_only' }) }
+        }
+        $out = [ordered]@{
+            ok = ($exitCode -eq 0); command = 'coordinate'; dryRun = (-not $execute); kind = 'command'
+            action = $action; host = $(if ([string]::IsNullOrWhiteSpace($hostName)) { $null } else { $hostName })
+            reasonCode = $rc; reasons = @($reasonsArr); resources = $resources
+            commandText = $commandText
+        }
+        if ($execute) { $out['result'] = $dout } else { $out['plan'] = $dout }
+        return @{ ExitCode = $exitCode; Output = $out }
+    }
+    if ($kind -eq 'batch') {
+        if (-not $Opts.ContainsKey('tasks-file')) {
+            if ($execute) { Fail-Mh 2 'coordinate --kind batch --execute requires --tasks-file <json>' }
+            return @{ ExitCode = 0; Output = [ordered]@{
+                ok = $true; command = 'coordinate'; dryRun = $true; kind = 'batch'; action = 'batch'; host = $null
+                reasonCode = 'tasks_file_required'; reasons = @(); resources = $resources
+            } }
+        }
+        $bopts = @{}
+        foreach ($k in @('tasks-file', 'objective', 'target', 'project', 'base-branch', 'model', 'effort', 'max-workers', 'wait', 'no-wait', 'timeout-sec', 'poll-ms', 'run-id', 'resume', 'repo', 'probe-file')) {
+            if ($Opts.ContainsKey($k)) { $bopts[$k] = $Opts[$k] }
+        }
+        if ($execute) { $bopts['execute'] = $true }
+        $bres = Invoke-MhBatchCommand -Opts $bopts -Cfg $Cfg
+        $bout = $bres.Output
+        $exitCode = 0
+        $action = 'batch'
+        $rc = 'batch_plan'
+        if ($execute) {
+            $exitCode = [int]$bres.ExitCode
+            if ($exitCode -eq 0) { $rc = 'batch_executed' } else { $action = 'failed'; $rc = 'batch_failed' }
+        }
+        $hostName = $null
+        $bTasks = @(Get-MhArray (Get-MhProp $bout 'tasks' @()))
+        $hostSet = @{}
+        foreach ($bt in $bTasks) {
+            $tt = [string](Get-MhProp $bt 'targetHost' (Get-MhProp $bt 'target' ''))
+            if (-not [string]::IsNullOrWhiteSpace($tt)) { $hostSet[$tt] = $true }
+        }
+        if ($hostSet.Keys.Count -eq 1) { $hostName = @($hostSet.Keys)[0] }
+        $out = [ordered]@{
+            ok = ($exitCode -eq 0); command = 'coordinate'; dryRun = (-not $execute); kind = 'batch'
+            action = $action; host = $hostName; reasonCode = $rc; reasons = @(); resources = $resources
+        }
+        if ($execute) { $out['result'] = $bout } else { $out['plan'] = $bout }
+        return @{ ExitCode = $exitCode; Output = $out }
+    }
+    # kind = reasoning (needs-reasoning)
+    if ($delegated) {
+        $out = [ordered]@{
+            ok = $true; command = 'coordinate'; dryRun = (-not $execute); kind = 'reasoning'; action = 'local'; host = 'local'
+            reasonCode = 'delegated_local_only'; reasons = @(); resources = $resources
+        }
+        if ($execute) { $out['result'] = [ordered]@{ mode = 'local'; host = 'local'; executed = $false; note = 'run reasoning in the current local session' } }
+        return @{ ExitCode = 0; Output = $out }
+    }
+    $selector = if ($Opts.ContainsKey('project')) { [string]$Opts['project'] } else { '' }
+    if ([string]::IsNullOrWhiteSpace($selector)) {
+        try { $selector = [string](Find-MhLocalProjectId -LocalRepo $repoPath) } catch { $selector = '' }
+    }
+    if ([string]::IsNullOrWhiteSpace($selector)) { $selector = Split-Path -Leaf $repoPath }
+    $metaWin = [ordered]@{ taskId = 'coordinate'; selector = $selector; repoPath = $repoPath; estimateMiB = [math]::Ceiling([double]$Cfg.window_estimate_mib); estimateTargetMiB = 0; requireFiles = @() }
+    $preferLocalCfg = ConvertTo-MhBool (Get-MhProp $Cfg 'prefer_local' $true) $true
+    $localChecked = $false
+    $localSel = $null
+    $localEligible = $false
+    if (-not $remoteFlag) {
+        $localChecked = $true
+        $localSel = Select-MhDispatchHost -Meta $metaWin -Hosts $hosts -Cfg $Cfg -LocalOnly -SkipSlots -NoPreferLocal
+        $localEligible = ($null -ne $localSel.selected)
+    }
+    if ($localFlag) {
+        if ($localEligible) {
+            $out = [ordered]@{
+                ok = $true; command = 'coordinate'; dryRun = (-not $execute); kind = 'reasoning'; action = 'local'; host = 'local'
+                reasonCode = 'explicit_local'; reasons = @(Get-MhArray (Get-MhProp $localSel 'reasons' @())); resources = $resources
+            }
+            if ($execute) { $out['result'] = [ordered]@{ mode = 'local'; host = 'local'; executed = $false; note = 'run reasoning in the current local session' } }
+            return @{ ExitCode = 0; Output = $out }
+        }
+        $localReasons = if ($null -ne $localSel) { @(Get-MhArray (Get-MhProp $localSel 'reasons' @())) } else { @() }
+        return @{ ExitCode = 5; Output = [ordered]@{
+            ok = $false; command = 'coordinate'; dryRun = (-not $execute); kind = 'reasoning'; action = 'blocked'; host = $null
+            reasonCode = 'local_unavailable'; reasons = @($localReasons); resources = $resources
+        } }
+    }
+    if ($localEligible -and $preferLocalCfg) {
+        $out = [ordered]@{
+            ok = $true; command = 'coordinate'; dryRun = (-not $execute); kind = 'reasoning'; action = 'local'; host = 'local'
+            reasonCode = 'local_preferred'; reasons = @(Get-MhArray (Get-MhProp $localSel 'reasons' @())); resources = $resources
+        }
+        if ($execute) { $out['result'] = [ordered]@{ mode = 'local'; host = 'local'; executed = $false; note = 'run reasoning in the current local session' } }
+        return @{ ExitCode = 0; Output = $out }
+    }
+    $reasons = New-Object System.Collections.ArrayList
+    if ($localChecked -and $null -ne $localSel -and -not $localEligible) {
+        foreach ($r in @(Get-MhArray (Get-MhProp $localSel 'reasons' @()))) { [void]$reasons.Add($r) }
+    }
+    $needWin = [double]$Cfg.reserve_mib + [double]$Cfg.window_estimate_mib
+    $needDisk = [double]$Cfg.disk_reserve_mib
+    $reusePolicy = ConvertTo-MhBool (Get-MhProp $Cfg 'reuse_idle_windows' $true) $true
+    if ($Opts.ContainsKey('no-reuse-idle') -or $Opts.ContainsKey('new-window')) { $reusePolicy = $false }
+    $cands = New-Object System.Collections.ArrayList
+    foreach ($h in $hosts) {
+        $hName = [string](Get-MhProp $h 'name' '')
+        $hKind = [string](Get-MhProp $h 'kind' '')
+        if ($hKind -eq 'local') { continue }
+        $plat = [string](Get-MhProp $h 'platform' '')
+        if ($plat -ne 'win32') { [void]$reasons.Add([ordered]@{ host = $hName; reason = 'platform_unsupported'; platform = $plat }); continue }
+        $p = Find-MhProjectOnHost -HostInfo $h -Selector $selector
+        if ($null -eq $p) { [void]$reasons.Add([ordered]@{ host = $hName; reason = 'project_missing' }); continue }
+        $avail = Get-MhProp $h 'availableMiB' $null
+        if ($null -eq $avail) { [void]$reasons.Add([ordered]@{ host = $hName; reason = 'resource_unavailable' }); continue }
+        if ([double]$avail -lt $needWin) { [void]$reasons.Add([ordered]@{ host = $hName; reason = 'insufficient_memory'; availableMiB = [double]$avail; requiredMiB = $needWin }); continue }
+        $disk = Get-MhProp $h 'diskFreeMiB' $null
+        if ($null -eq $disk) { [void]$reasons.Add([ordered]@{ host = $hName; reason = 'disk_unknown' }); continue }
+        if ([double]$disk -lt $needDisk) { [void]$reasons.Add([ordered]@{ host = $hName; reason = 'insufficient_disk'; diskFreeMiB = [double]$disk; requiredMiB = $needDisk }); continue }
+        $cpu = Get-MhProp $h 'cpuPercent' $null
+        $cpuNum = if ($null -ne $cpu) { [double]$cpu } else { 100.0 }
+        $score = [double]$avail - ($cpuNum * 0.5)
+        $reuse = $null
+        if ($reusePolicy) { try { $reuse = Find-MhReusableHandoffWindow -Target $h -Project $p -Cfg $Cfg } catch { $reuse = $null } }
+        [void]$cands.Add([ordered]@{ host = $h; project = $p; score = $score; reuse = $reuse })
+    }
+    $withReuse = @($cands.ToArray() | Where-Object { $null -ne $_.reuse })
+    $best = $null
+    $bestScore = [double]::MinValue
+    $pool = @($cands.ToArray())
+    if ($withReuse.Count -gt 0) { $pool = $withReuse }
+    foreach ($cand in $pool) { if ($cand.score -gt $bestScore) { $bestScore = $cand.score; $best = $cand } }
+    $localCanWin = ($localEligible -and -not $remoteFlag)
+    if ($null -eq $best -or ($localCanWin -and $withReuse.Count -eq 0 -and [double]$localSel.selected.score -ge $bestScore)) {
+        if ($localCanWin) {
+            $out = [ordered]@{
+                ok = $true; command = 'coordinate'; dryRun = (-not $execute); kind = 'reasoning'; action = 'local'; host = 'local'
+                reasonCode = 'local_preferred'; reasons = @($reasons.ToArray()); resources = $resources
+            }
+            if ($execute) { $out['result'] = [ordered]@{ mode = 'local'; host = 'local'; executed = $false; note = 'run reasoning in the current local session' } }
+            return @{ ExitCode = 0; Output = $out }
+        }
+        return @{ ExitCode = 5; Output = [ordered]@{
+            ok = $false; command = 'coordinate'; dryRun = (-not $execute); kind = 'reasoning'; action = 'blocked'; host = $null
+            reasonCode = 'no_eligible_remote_host'; reasons = @($reasons.ToArray()); resources = $resources
+        } }
+    }
+    $chosenHost = $best.host
+    $chosenName = [string](Get-MhProp $chosenHost 'name' '')
+    $rc = if ($null -ne $best.reuse) { 'reusable_window_preferred' } else { 'best_available_host' }
+    $reuseWindowOut = $null
+    if ($null -ne $best.reuse) {
+        $rw = $best.reuse
+        $rrec = Get-MhProp $rw 'record' $null
+        $reuseWindowOut = [ordered]@{
+            recordPath = [string](Get-MhProp $rw 'recordPath' '')
+            termHandle = [string](Get-MhProp $rw 'termHandle' '')
+            worktreePath = [string](Get-MhProp $rw 'worktreePath' '')
+            worktreeName = [string](Get-MhProp $rw 'worktreeName' '')
+            targetEnv = if ($null -ne $rrec) { [string](Get-MhProp $rrec 'targetEnv' '') } else { '' }
+            reuseCount = if ($null -ne $rrec) { [int](Get-MhProp $rrec 'reuseCount' 0) } else { 0 }
+        }
+    }
+    if ($execute -and -not $Opts.ContainsKey('brief-file')) {
+        Fail-Mh 2 'coordinate --execute for remote handoff requires --brief-file <path>'
+    }
+    $out = [ordered]@{
+        ok = $true; command = 'coordinate'; dryRun = (-not $execute); kind = 'reasoning'; action = 'handoff'; host = $chosenName
+        reasonCode = $rc; reasons = @($reasons.ToArray()); resources = $resources
+        wouldReuseWindow = ($null -ne $best.reuse); reuseWindow = $reuseWindowOut; requiresBriefFile = (-not $Opts.ContainsKey('brief-file'))
+    }
+    if (-not $execute) { return @{ ExitCode = 0; Output = $out } }
+    $hopts = @{}
+    foreach ($k in @('repo', 'project', 'slug', 'branch', 'subject', 'ready-timeout-sec', 'ack-timeout-sec', 'model', 'effort', 'brief-file', 'local-handle', 'require-config', 'no-require-config', 'require-file', 'no-reuse-idle', 'new-window')) {
+        if ($Opts.ContainsKey($k)) { $hopts[$k] = $Opts[$k] }
+    }
+    $hopts['repo'] = $repoPath
+    $hopts['target'] = $chosenName
+    if (-not $hopts.ContainsKey('project')) { $hopts['project'] = $selector }
+    $hres = Invoke-MhHandoffOne -Opts $hopts -Cfg $Cfg
+    $hExit = [int]$hres.ExitCode
+    $out['result'] = $hres.Output
+    $out['ok'] = ($hExit -eq 0)
+    if ($hExit -eq 0) { $out['action'] = 'handoff' }
+    elseif ($hExit -eq 3) { $out['action'] = 'blocked'; $out['reasonCode'] = 'preflight_blocked' }
+    elseif ($hExit -eq 6) { $out['action'] = 'needs_attention'; $out['reasonCode'] = 'handoff_ack_timeout' }
+    else { $out['action'] = 'failed'; $out['reasonCode'] = 'handoff_failed' }
+    return @{ ExitCode = $hExit; Output = $out }
 }
 
 function Invoke-MhSessionsCommand {
@@ -4207,6 +5499,7 @@ function Invoke-MhCleanupCommand {
                 continue
             }
             if ($null -eq $rec) { continue }
+            if ([string](Get-MhProp $rec 'mode' '') -eq 'local') { continue }
             if (Test-MhCleanupAlreadyRecorded (Get-MhProp $rec 'cleanup' $null)) { continue }
             $st = [string](Get-MhProp $rec 'status' '')
             $skip = New-Object System.Collections.ArrayList
@@ -4325,7 +5618,7 @@ function Invoke-MhCleanupCommand {
 # ---------------------------------------------------------------------------
 
 function Get-MhFlagNames {
-    return @('help', 'h', 'version', 'confirm', 'confirmed', 'auto-created', 'merged', 'execute', 'plan', 'require-config', 'no-require-config', 'bootstrap-test-config', 'keep-worktree', 'keep', 'wait', 'no-wait', 'resume', 'include-resources', 'no-resources', 'no-auto-cleanup')
+    return @('help', 'h', 'version', 'confirm', 'confirmed', 'auto-created', 'merged', 'execute', 'plan', 'require-config', 'no-require-config', 'bootstrap-test-config', 'keep-worktree', 'keep', 'wait', 'no-wait', 'resume', 'include-resources', 'no-resources', 'no-auto-cleanup', 'local', 'remote', 'no-reuse-idle', 'new-window')
 }
 
 function Read-MhCliArguments {
@@ -4382,6 +5675,11 @@ function Get-MhHelpText {
         '  status [--probe-file <json>]                     只读列出主机、项目与 Argus/回退资源状态',
         '  route --request <文本> | --request-file <一条> [--repo <路径>]',
         '                                                   任务分类: confirm / batch / handoff / dispatch / ask',
+        '  coordinate (--request <文本> | --request-file <文件> | --command <命令>) [--repo <路径>]',
+        '             [--kind auto|command|reasoning|batch|confirm|local] [--local | --remote]',
+        '             [--tasks-file <json>] [--brief-file <文件>] [--project <名称>] [--slug <短名>]',
+        '             [--no-reuse-idle | --new-window] [--execute] [--wait-sec <秒>]',
+        '                                                   被动协同入口：分类→本机优先/资源选机→dispatch 或 handoff 或 batch',
         '  preflight --host <本地名|环境名> [--project <名称>|--path <路径>|--worktree <路径>]',
         '            [--require-config] [--require-file <文件>] [--task-id <id>] [--purpose <文本>]',
         '                                                   环境就绪/测试配置自建/敏感文件缺口检测',
@@ -4390,15 +5688,15 @@ function Get-MhHelpText {
         '                                                   Git 自动化风险闸门决策（只读判断）',
         '  dispatch (--command <命令> | --tasks-file <json>) [--repo <路径>] [--project <名称>]',
         '           [--branch <分支>] [--jobs <N>] [--timeout-sec <秒>] [--require-config]',
-        '           [--require-file <文件>] [--probe-file <json>] [--execute] [--wait-sec <秒>]',
+        '           [--require-file <文件>] [--probe-file <json>] [--local | --remote] [--execute] [--wait-sec <秒>]',
         '           [--poll-ms <毫秒>] [--keep-worktree] [--confirm]',
-        '                                                   资源感知选择主机并在远端 Orca 终端执行作业',
-        '  handoff --target <配对远端环境> --brief-file <文件> [--repo <路径>] [--project <名称>]',
+        '                                                   资源感知选择主机；优先本机，否则远端 Orca 终端执行',
+        '  handoff --target <配对远端环境|auto> --brief-file <文件> [--repo <路径>] [--project <名称>]',
         '          [--slug <短名>] [--branch <分支>] [--subject <主题>] [--ready-timeout-sec <秒>]',
         '          [--ack-timeout-sec <秒>] [--require-config] [--require-file <文件>] [--model <模型>]',
-        '          [--effort <档位>] [--local-handle <handle>] [--plan] [--batch-file <json>]',
-        '                                                   WIP 交接分支 → 远端工作树 → 独立 Claude → 回执协议',
-        '  batch --tasks-file <json> [--execute] [--target <主机>] [--project <名称>]',
+        '          [--effort <档位>] [--local-handle <handle>] [--no-reuse-idle] [--plan] [--batch-file <json>]',
+        '                                                   WIP 交接分支 → 复用空闲窗口或新建 → 独立 Claude → 回执协议',
+        '  batch --tasks-file <json> [--execute] [--target <主机|auto>] [--project <名称>]',
         '        [--base-branch <引用>] [--objective <目标>] [--model <模型>] [--effort <档位>]',
         '        [--wait | --no-wait] [--timeout-sec <秒>] [--poll-ms <毫秒>] [--max-workers <N>]',
         '        [--run-id <运行> --resume]',
@@ -4408,6 +5706,7 @@ function Get-MhHelpText {
         '  calibration                                      查看仓外校准库条目',
         '  cleanup [--older-than-min <分钟>] [--execute]     预览/执行清理本技能创建且已不再使用的 worktree 与会话',
         '                                                   默认只预览；只清本技能登记资源，保留分支，要求空闲达到阈值',
+        '委派工作树带会话身份标记（mh-delegation.json），禁止再次向其他主机 dispatch/handoff，避免跨机循环派发。',
         '',
         '退出码：0 成功；2 参数/运行/任务失败；3 环境阻塞待补全；4 批量等待超时；5 资源排队超时；',
         '        6 handoff 回执超时待处理；10 需要当前轮明确确认；12 受保护分支规则拒绝。',
@@ -4459,6 +5758,7 @@ function Invoke-MhCli {
     $result = $null
     switch ($cmd) {
         'route' { $result = Invoke-MhRouteCommand -Opts $opts -Cfg $cfg }
+        'coordinate' { $result = Invoke-MhCoordinateCommand -Opts $opts -Cfg $cfg }
         'guard' { $result = Invoke-MhGuardCommand -Opts $opts -Cfg $cfg }
         'status' { $result = Invoke-MhStatusCommand -Opts $opts -Cfg $cfg }
         'preflight' { $result = Invoke-MhPreflightCommand -Opts $opts -Cfg $cfg }
@@ -4478,7 +5778,12 @@ function Invoke-MhCli {
         if (-not $out.Contains('ok')) { $out['ok'] = ($code -eq 0) } else { $out['ok'] = ($code -eq 0) -and [bool](Get-MhProp $out 'ok' $true) }
         if (-not $out.Contains('exitCode')) { $out['exitCode'] = $code } else { $out['exitCode'] = $code }
     }
-    if ($out -is [System.Collections.IDictionary] -and -not $opts.ContainsKey('no-auto-cleanup') -and @('dispatch', 'handoff', 'batch') -contains $cmd) {
+    $autoCleanCmd = (@('dispatch', 'handoff', 'batch') -contains $cmd)
+    if ($cmd -eq 'coordinate' -and $out -is [System.Collections.IDictionary]) {
+        $coordAction = [string](Get-MhProp $out 'action' '')
+        $autoCleanCmd = (@('dispatch', 'handoff', 'batch') -contains $coordAction)
+    }
+    if ($out -is [System.Collections.IDictionary] -and -not $opts.ContainsKey('no-auto-cleanup') -and $autoCleanCmd) {
         $cleanupAuto = ConvertTo-MhBool (Get-MhProp $cfg 'cleanup_auto' $true) $true
         if ($cleanupAuto -and -not (Test-MhOutputDryRun -Output $out)) {
             try {

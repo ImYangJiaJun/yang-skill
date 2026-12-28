@@ -248,7 +248,7 @@
   p code,li code,td code{font-family:var(--mono);font-size:.92em;padding:1px 4px;background:rgba(16,40,45,.07);border-radius:2px;overflow-wrap:anywhere}
 
   /* file tree / final */
-  .code-panel{margin:14px 0 20px;background:var(--ink);color:#E9F0EC;padding:16px 18px;overflow-x:auto;font:12.2px/1.75 var(--mono);border-left:3px solid var(--teal)}
+  .code-panel{margin:14px 0 20px;background:var(--ink);color:#E9F0EC;padding:16px 18px;overflow-x:auto;font:12.2px/1.75 var(--mono);border-left:3px solid var(--teal);white-space:pre}
   .code-panel .c{color:#96B3AC}
   .final-board{margin-top:44px;border-top:2px solid var(--ink);border-bottom:1px solid var(--rule);padding:24px 0 4px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
   .final-board h2{margin:0 0 8px;font-family:var(--display);font-size:28px;line-height:1.15;letter-spacing:-.015em}
@@ -288,7 +288,11 @@
     .diagram-footnotes{grid-template-columns:1fr}
     .scroll-hint{display:inline;color:var(--amber)}
     .diagram-scroll svg{min-width:900px}
+    .panel-title{flex-wrap:wrap;gap:2px 12px}
+    .panel-title span{white-space:normal;overflow-wrap:anywhere}
     .state-rail{padding:12px}
+    .state-item{max-width:100%;white-space:normal}
+    .state-item small{white-space:normal}
     .gantt{overflow-x:auto}
     .gantt-head,.gantt-row{min-width:660px}
     .diagram-panel.is-zoomed{inset:8px}
@@ -328,7 +332,8 @@
         <li><a class="nav-link" href="#git-gate"><span class="num">08</span>Git 护栏</a></li>
         <li><a class="nav-link" href="#state"><span class="num">09</span>状态与数据边界</a></li>
         <li><a class="nav-link" href="#baseline"><span class="num">10</span>Argus 与实测基线</a></li>
-        <li><a class="nav-link" href="#delivery"><span class="num">11</span>交付、排期与验收</a></li>
+        <li><a class="nav-link" href="#passive"><span class="num">11</span>被动模式与防回环</a></li>
+        <li><a class="nav-link" href="#delivery"><span class="num">12</span>交付、排期与验收</a></li>
       </ol>
     </nav>
     <div class="rail-legend">
@@ -1887,9 +1892,89 @@ cargo 参数: -j 6                   # 首版</pre>
       </div>
     </section>
 
-    <section class="chapter" id="delivery">
+    <section class="chapter" id="passive">
       <div class="chapter-head">
         <span class="chapter-no" aria-hidden="true">11</span>
+        <div>
+          <h2>被动模式：默认生效，但带身份与防回环边界</h2>
+          <p>第二期在既有脚本之上增加一层 Claude Code 插件 hooks 与统一的 <code>coordinate</code> 协调入口：每次会话自动注入多机策略，每轮给出一行提醒，遇到已知重型构建/测试命令时拦截并建议交给资源协调器；同时把本机也视作资源池的一部分，默认本地优先。为防止“A 主机派给 B 的任务，B 又派回 A”，每个会话与委派工作树都带身份标记，脚本在委派上下文中强制禁止再次外派。</p>
+        </div>
+      </div>
+
+      <div class="diagram-panel">
+        <div class="panel-head">
+          <div class="panel-title"><h3>被动介入、统一协调与委派防回环</h3><span>SessionStart · UserPromptSubmit · PreToolUse → coordinate → delegation marker</span></div>
+          <div class="panel-tools"><span class="scroll-hint">流程图</span></div>
+        </div>
+        <div class="state-rail" role="group" aria-label="被动 hooks 流程">
+          <span class="state-label">HOOKS</span>
+          <span class="state-item good">SessionStart<small>策略 + 脚本路径 + 会话/主机标识</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">UserPromptSubmit<small>每轮一行提醒 · 不保存 prompt</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">PreToolUse<small>Bash / PowerShell 重型构建测试</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item gate">deny + 替代命令<small>coordinate --repo &lt;cwd&gt; --command &lt;cmd&gt; --execute</small></span><span class="state-arrow" aria-hidden="true">|</span>
+          <span class="state-item">放行<small>multi_host / --version / --help / YANG_MH_BYPASS=1</small></span>
+        </div>
+        <div class="state-rail" role="group" aria-label="coordinate 协调路由">
+          <span class="state-label">COORD</span>
+          <span class="state-item">--repo + request / command<small>默认 dry-run</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">分类 kind<small>command · reasoning · batch · confirm · local</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item good">action=dispatch<small>纯命令 → 本机 / 远端</small></span><span class="state-arrow" aria-hidden="true">|</span>
+          <span class="state-item good">action=local / handoff<small>推理：本机合格则 local；否则 handoff 复用优先</small></span><span class="state-arrow" aria-hidden="true">|</span>
+          <span class="state-item">action=batch<small>需要 --tasks-file</small></span><span class="state-arrow" aria-hidden="true">|</span>
+          <span class="state-item gate">confirm · exit 10<small>push master / 部署 / 敏感依赖</small></span>
+        </div>
+        <div class="state-rail" role="group" aria-label="委派防回环流程">
+          <span class="state-label">LOOP</span>
+          <span class="state-item">A 主机来源身份<small>originHost · originSessionId · lineageId</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">B 主机 worktree<small>&lt;gitdir&gt;/mh-delegation.json（不污染 git status）</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item">B 会话再次调用本技能<small>dispatch · coordinate · handoff · batch</small></span><span class="state-arrow" aria-hidden="true">→</span>
+          <span class="state-item bad">delegated_loop_blocked<small>--remote / handoff / batch 含 plan → exit 2</small></span><span class="state-arrow" aria-hidden="true">|</span>
+          <span class="state-item gate">delegated_local_only<small>command 仅本机；不可则阻塞，不回派</small></span>
+        </div>
+        <p class="diagram-note"><b>硬边界：</b>hooks 只负责提醒与拦截已知重型命令，真正的防回环由脚本检查每个待派发仓库/当前目录的 gitdir 标记和来源记录完成；策略提示不能替代脚本护栏。hook 自身不调用 Orca/Argus、不抛错（异常静默退出 0），非 Windows 祖先环境空操作；<code>YANG_MULTI_HOST_PASSIVE=off</code> 关闭全部三个 hook。该机制只在 Claude Code 插件方式下注册，更新插件副本后需要重启 Claude Code 生效。</p>
+      </div>
+
+      <div class="body-grid">
+        <div>
+          <h3>hooks 的触发面与限制</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Hook</th><th>做什么</th><th>不做什么</th></tr></thead>
+              <tbody>
+                <tr><td><code>SessionStart</code></td><td>注入 6 条协同策略、脚本/技能路径、当前会话与主机标识；若设置 <code>CLAUDE_ENV_FILE</code>，追加 <code>export YANG_MH_SESSION_ID=…</code>。</td><td>不探测主机、不读仓库、不发起 Orca/Argus。</td></tr>
+                <tr><td><code>UserPromptSubmit</code></td><td>每轮追加一行提醒：资源重任务先走 <code>coordinate</code>；本机优先；委派上下文不可外派。</td><td>不记录、不回显用户 prompt；不写状态。</td></tr>
+                <tr><td><code>PreToolUse</code></td><td>匹配 <code>Bash|PowerShell</code> 的已知重型构建/测试命令，<code>permissionDecision=deny</code> 并给出替代的 <code>coordinate</code> 命令。</td><td>不拦截普通只读命令；命令本身已含 <code>multi_host</code>、<code>--version</code>/<code>--help</code> 或 <code>YANG_MH_BYPASS=1</code> 时放行；解析失败静默放行。</td></tr>
+                <tr><td><code>PostToolUse</code></td><td>既有部署提醒 hook 保持不变。</td><td>与多机被动模式互不依赖。</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">被动 hooks 仅覆盖 Claude Code、仅 Windows 生效；其他工具与非 Windows 主机继续按技能描述触发。已验证的是脚本对 hook JSON 输入/输出的离线行为与 hooks.json 结构，尚未实测重启插件后的真实注入。</p>
+        </div>
+        <div>
+          <div class="callout callout--gate">
+            <h4>本地优先与可复用窗口</h4>
+            <p><strong>资源池包含本机：</strong>本机与已配对 Windows 主机一起参与评分；<code>prefer_local=true</code> 时本机满足 <code>availableMiB ≥ 估算 + reserve_mib</code>、磁盘余量与槽位门槛即优先本机，否则才选远端；不降低门槛。本机纯命令在仓库内直接执行（<code>mode=local</code>），不建远端 worktree、不需要 push，cleanup 跳过本地记录。</p>
+            <p><strong>Orca 不可用也保留本机：</strong><code>orca host list</code> 失败只把远端标为不可用，本机条目仍带 <code>orca_unavailable</code> 进入候选；不会静默把 <code>--remote</code> 请求切换到本机。</p>
+            <p><strong>复用只限登记窗口：</strong><code>handoff --target auto</code> 或 <code>coordinate</code> 的推理路由优先复用本技能 <code>handoff/records</code> 中 <code>acked</code> 且 target/project 匹配、终端 live、agent 全部 done、无其它活跃终端/agent、工作树干净的旧窗口；<code>needs_attention</code> 与用户自建窗口永不复用。复用更新同一记录，不重新 launch。</p>
+          </div>
+          <div class="code-panel"><span class="c"># 默认 dry-run：只给分类、选机与理由</span>
+          multi_host.cmd coordinate --repo D:\repo --command "cargo test --locked"
+          <span class="c"># 显式执行；本机或远端由资源门槛决定</span>
+          multi_host.cmd coordinate --repo D:\repo --command "cargo test --locked" --execute
+          <span class="c"># 推理任务：本机不足时自动选远端，优先复用登记窗口</span>
+          multi_host.cmd coordinate --repo D:\repo --request "修复登录 bug" --brief-file D:\brief.md --execute
+          <span class="c"># 强制收窄范围；委派上下文中 --remote 会 exit 2</span>
+          multi_host.cmd coordinate --repo D:\repo --command "cargo check" --local --execute
+          <span class="c"># 临时关闭被动 hooks（Claude Code 进程环境）</span>
+          $env:YANG_MULTI_HOST_PASSIVE = 'off'</div>
+          <p class="note">未实测项：真实插件 hooks 重启后注入、真实双机登记窗口复用 ACK、真实远端 batch worker 端到端；离线 mock 已覆盖 hook 事件、coordinate 路由、本机执行、委派拒绝、复用闸门与 batch auto 选机。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" id="delivery">
+      <div class="chapter-head">
+        <span class="chapter-no" aria-hidden="true">12</span>
         <div>
           <h2>交付结构、排期与验收</h2>
           <p>按仓库既有约定交付一个 Skill：中文内容、触发式 description、原生 PowerShell / cmd 脚本、无 Python/Node 依赖，同时更新 README、CHANGELOG 与插件版本。第一期只做 Windows；Mac 适配不占本期工期。</p>
@@ -1901,18 +1986,20 @@ cargo 参数: -j 6                   # 首版</pre>
           <h3>落盘结构</h3>
           <div class="code-panel">skills/yang-multi-host-collab/
 ├─ SKILL.md                      <span class="c"># 模式入口、确认闸门、回执规则</span>
-├─ references/                   <span class="c"># 路由预检、调度、Handoff、批量编排、Git 护栏、实测事实</span>
+├─ references/                   <span class="c"># 路由预检、调度、Handoff、批量编排、清理、Git 护栏、被动模式、实测事实</span>
 ├─ scripts/
 │  ├─ multi_host.ps1 / .cmd      <span class="c"># Windows PowerShell 5.1 实现与薄包装</span>
-│  └─ multi_host.{core,mac,linux}.sh  <span class="c"># 本期 platform_unsupported 占位</span>
-└─ evals/                        <span class="c"># 8 条行为评测 + 20 条触发边界；未实测前不写通过率</span></div>
-          <p class="note">状态与校准目录在仓外（见第 08 节）；仓库不新增 MCP、常驻服务或 Python/Node 脚本。</p>
+│  ├─ multi_host_hook.ps1/.sh/.cmd   <span class="c"># 插件被动 hooks 入口</span>
+│  └─ multi_host{,_hook}.{core,mac,linux}.sh  <span class="c"># 本期 platform_unsupported / 空操作占位</span>
+└─ evals/                        <span class="c"># 13 条行为评测 + 28 条触发边界；未实测前不写通过率</span>
+(仓库根) hooks/hooks.json        <span class="c"># 插件 hooks（含部署通知与被动多机）</span></div>
+          <p class="note">状态与校准目录在仓外（见第 09 节）；仓库不新增 MCP、常驻服务或 Python/Node 脚本。</p>
         </div>
         <div>
           <h3>同步更新的仓库文件</h3>
           <ul class="info-list">
-            <li><code>README.md</code>：症状索引新增“多机分发 / 跨机交接 / 资源等待 / master 闸门”等入口。</li>
-            <li><code>CHANGELOG.md</code>：记录新增 Skill 与 Windows 第一期能力。</li>
+            <li><code>README.md</code>：症状索引新增“多机分发 / 跨机交接 / 资源等待 / master 闸门 / 被动协调 / 窗口复用 / 防回环”等入口。</li>
+            <li><code>CHANGELOG.md</code>：记录新增 Skill、cleanup（1.7.0）与被动协同 / coordinate / 身份防回环（1.8.0）。</li>
             <li><code>.claude-plugin/plugin.json</code> 与 <code>.claude-plugin/marketplace.json</code>：同步提升版本号。</li>
             <li><code>tests/</code>：原生测试套件覆盖路由、预检阻塞、回执协议、Git 护栏；无真实网络与远端写入。</li>
             <li>严格校验：<code>validate-skills.* --strict</code>、<code>tests/run.*</code>、gate self-test（Windows 与 CI 三平台兼容，非 Windows 功能用例跳过）。</li>
@@ -2014,11 +2101,12 @@ cargo 参数: -j 6                   # 首版</pre>
 
     <div class="final-board">
       <div>
-        <h2>需要你确认的两件事</h2>
-        <p>这份页面只描述流程与边界，尚未编写 Skill、脚本或修改仓库其他文件。</p>
+        <h2>当前实现状态</h2>
+        <p>本页对应的 <code>yang-multi-host-collab</code> 已实现至 v1.8.0：包含能力一/二/三、cleanup（1.7.0）以及被动 hooks、<code>coordinate</code>、本地优先资源池、登记窗口复用、会话身份与委派防回环（1.8.0）。</p>
         <ul>
-          <li>上面各条流程、闸门与阻塞处理，是否与你的预期一致？</li>
-          <li>确认后，是否按排期从 <strong>M0（方案落盘与骨架）</strong> 开始实现？</li>
+          <li>离线验证：原生测试套件、严格校验与离线 mock 已通过；结果以仓库测试运行记录为准。</li>
+          <li>真机待验证：重启后的插件 hooks 注入、真实双机窗口复用 ACK、真实远端 batch worker 运行。</li>
+          <li>Git 护栏：本地 master 可自动提交；push master 与部署仍须当前轮确认；本页不代表已推送。</li>
         </ul>
       </div>
       <div>
@@ -2032,7 +2120,7 @@ cargo 参数: -j 6                   # 首版</pre>
       </div>
     </div>
     <footer class="footer-note">
-      <span>yang-skill · 多机协同设计稿 v0.1 · 2026-12-27 · 待确认</span>
+      <span>yang-skill · 多机协同设计稿 v0.2 · 2026-12-28 · 已实现至 v1.8.0</span>
       <span>本页自包含，可离线打开；所有命令与路径均为占位或通用写法</span>
     </footer>
   </main>

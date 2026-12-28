@@ -2,6 +2,23 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.8.0] - 2026-12-28
+
+### Added
+
+- 被动多机协同（Claude Code 插件 hooks）：根 `hooks/hooks.json` 新增 `SessionStart`、`UserPromptSubmit` 与 `PreToolUse`（matcher `Bash|PowerShell`），均调用 `skills/yang-multi-host-collab/scripts/multi_host_hook.sh`（Windows/Git Bash 分发到 `multi_host_hook.ps1`；`.cmd` 直调；`.core.sh`/`.mac.sh`/`.linux.sh` 空操作）。`SessionStart` 注入六条协同策略、脚本/技能路径、当前会话与主机标识，并在设置 `CLAUDE_ENV_FILE` 时追加 `export YANG_MH_SESSION_ID='<session_id>'`；`UserPromptSubmit` 每轮追加一行提醒，不保存或回显 prompt；`PreToolUse` 识别已知重型构建/测试命令并拒绝，提示改用 `coordinate --repo <cwd> --command <cmd> --execute`（命令含 `multi_host`、`--version`/`--help` 或设置 `YANG_MH_BYPASS=1` 时放行；解析错误一律静默退出 0）。`YANG_MULTI_HOST_PASSIVE=off` 关闭三个 hook；hook 自身不调用 Orca/Argus，仅 Claude Code 插件方式生效、非 Windows 空操作。
+- 统一协调入口 `coordinate`：`--repo <path>`（必填），支持 `--request <text>`、`--request-file <path>`、`--command <text>`、`--kind auto|command|reasoning|batch|confirm|local`；默认 dry-run，返回 `ok`、`command=coordinate`、`kind`、`action`（`dispatch` / `handoff` / `local` / `batch` / `confirm` / `blocked`）、`host`、`reasonCode`、`reasons`、`resources` 与 `plan`（执行时 `result`）；仅 `--execute` 才实际执行。`--local`/`--remote` 互斥收窄候选；`--command`/请求中的 push master、部署/发布与敏感文件走确认类（exit 10）；`--execute` 默认 `wait-sec=passive_wait_sec`（默认 0）；新增配置默认值 `prefer_local=true`、`reuse_idle_windows=true`、`window_estimate_mib=1024`、`passive_wait_sec=0`。
+- 本地优先资源池与本地执行：`dispatch`/`coordinate` 的资源池包含 `kind=local` 的本机条目；`prefer_local=true` 时本机满足内存（`availableMiB ≥ 估算 + reserve_mib`）、磁盘与槽位门槛即优先本机，否则按资源分数选远端，不降低门槛；`orca host list` 失败时本机仍可调度并带 `inventoryWarnings=["orca_unavailable"]`，不会把 `--remote` 静默切到本机。`dispatch` 新增 `--local`/`--remote`；本地执行（`mode=local`）在当前仓库直接运行作业，不要求 Orca、不建远端 worktree、不 push 分支，仍执行本地预检、日志/进程峰值/最小空闲采样、超时、校准与 `dispatch/records` 记录，`cleanup` 跳过 `mode=local` 记录。
+- Handoff 自动选机与登记窗口复用：`handoff --target auto`（及 `coordinate` 推理远端候选）按项目、`win32`、`availableMiB ≥ reserve_mib + window_estimate_mib` 和资源分数选择远端，并优先拥有可复用窗口的候选；`--no-reuse-idle`/`--new-window` 强制新建。复用只扫描本技能 `handoff/records` 中 `status=acked` 且 target/project 匹配的记录，要求关联工作树存在、非 main/pinned/archived、`workspaceStatus` 与 `git status` 均干净、关联 agent 全部 `done`（`mainAgentState` 空或 `done`）、无其它 live/未知终端与活跃 agent、终端 `verdict=live` 且未 orphaned。复用不新建 worktree、不重新 `agent launch`，沿用原路径与 `termHandle`，更新同一记录的 `reused=true`、`reuseCount`、`previousBranch`、`lastReuseMessageId` 等字段；brief 内嵌步骤 0（`fetch` 后 `checkout -B` 新分支，脏树/失败须回复 `BLOCKED`），ACK 后才 `acked`，超时退出 6 `needs_attention` 且不自动新建窗口；`needs_attention` 与用户自建窗口永不复用。
+- 会话身份与委派防回环：记录写入 `originHost`、`originHostId`、`originSessionId`、`lineageId`；远端 worktree（dispatch/handoff/batch）创建或复用时写入 `<worktree gitdir>/mh-delegation.json`（不污染 `git status`）；处于委派上下文时 `dispatch`/`coordinate` 强制仅本机（`--remote` 退出 2 `delegated_loop_blocked`），`handoff` 与 `batch`（含 plan）直接退出 2 `delegated_loop_blocked`，本地不可用则 `delegated_local_only` 阻塞，不把任务回派来源主机或其他主机。批量 worker spec 追加“不得再分发/交接”的边界说明。
+- Batch `target=auto`（CLI `--target auto` 或任务级）：按项目与资源为每个任务选机；本机仅当存在匹配的 Orca project setup 时才可入选；plan 也解析并显示目标；无合格主机退出 5。
+- 文档与夹具：新增 `skills/yang-multi-host-collab/references/passive-mode.md`；更新 `SKILL.md`、`references/{dispatch,handoff,batch,platform-notes}.md`、`README.md`、`CLAUDE.md`、设计页 `docs/multi-host-collab-design.html`（新增第 11 节被动模式/协调/身份防回环）、`evals/`（13 条行为评测、28 条触发边界查询，仍未实测）；`.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json` 版本升至 `1.8.0`；CI PowerShell 5.1 解析列表加入 `multi_host_hook.ps1`。
+- 测试：`tests/suites/multi_host.sh` 新增 hook 三事件/session_id 环境变量/重型命令拦截与放行、`coordinate` 分类与本地优先路由、本机执行与委派防回环、handoff auto plan 与登记窗口复用闸门、batch `target=auto` 等离线 mock 用例；全量原生测试 `441 passed, 0 failed`（`ps1`/`cmd` 各 19 项 `multi_host`，`core`/`mac`/`linux` 平台占位各 1 项）。
+
+### Changed
+
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：描述与关键词补充被动 hooks、`coordinate` 与会话身份防回环；`README.md`、`CLAUDE.md`、`CHANGELOG.md`、设计页与 eval 夹具同步。
+
 ## [1.7.0] - 2026-12-28
 
 ### Added

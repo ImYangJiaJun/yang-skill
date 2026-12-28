@@ -71,7 +71,16 @@ orca worktree rm [--environment <env>] --worktree path:<abs> [--force] [--delete
 - `orca agent list [--environment <env>] --json` 条目含 `orcaSessionId`、`state`、`mainAgentState`、`worktreeId`（形如 `<repoId>::<path>`）、`workspace`、`hostId`、`paneKey`（`<tabId>:<leafId>`）、`terminalHandle`（本机 1.4.323 有；远端 1.4.322 可能没有，但 `paneKey` 能与 terminal 的 `tabId`/`leafId` 对应）。清理只把状态为 `done`（或空）的关联 agent 视作已结束；任何其它状态保留。
 - `orca orchestration worker-list --include-remote --limit 100 --json` 返回 remote worker 的简略信息（`dispatchId`、`taskId`、`state`、`host` 等，无终端）；`worker-show --dispatch <id>` 可补状态。清理只接受 `succeeded` / `failed` 为 settled；`worker-release` 是幂等的收尾命令，返回 `retained` / `released` / `release_pending` / `already_released` / `release_unknown`，只有 `release_unknown` 等错误会退出 1；释放后重新拉终端列表确认该 worktree 无 live 终端，再删除 worktree。
 - `orca worktree rm --worktree path:<abs>` 不带 `--force` 时先做 Git 检查并停止该工作树的终端/agent，无法证明已退出会拒绝；工作树有未提交/未跟踪改动（忽略文件不算）也会拒绝。清理**只使用**不带 `--force`、不带 `--delete-branch` 的形式；分支始终保留。`orca workspace cleanup rules/preview/run/report` 是存在的全局主机规则能力，会涉及用户自己的 worktree，本技能**不调用**。
-- 实际清理执行（`cleanup --execute` 及自动清理）目前由离线 mock 测试覆盖（ps1/cmd 各 13 条用例，共新增 4 条 cleanup 用例）；尚未在真实 Orca 上执行过一次带删除的清理（只读探针确认宿主字段与行为，未触发删除）。
+- 实际清理执行（`cleanup --execute` 及自动清理）目前由离线 mock 测试覆盖（ps1/cmd 各 19 条用例，含 cleanup、被动 hooks、本地执行/委派、窗口复用、coordinate、batch auto）；尚未在真实 Orca 上执行过一次带删除的清理（只读探针确认宿主字段与行为，未触发删除）。
+
+## 被动 hooks 与本机会话事实
+
+- 仓库根 `hooks/hooks.json` 现在包含 4 个事件：`SessionStart`、`UserPromptSubmit`、`PreToolUse`（matcher `Bash|PowerShell`，调用 `skills/yang-multi-host-collab/scripts/multi_host_hook.sh`，timeout 10）与既有 `PostToolUse` 部署通知。`multi_host_hook.ps1` 仅 Windows 运行（非 Windows 立即退出 0），hook 内不调用 Orca/Argus。
+- `SessionStart` 输入含 `session_id`、`hook_event_name`、`source` 等；输出 `hookSpecificOutput.hookEventName=SessionStart` 与 `additionalContext`（策略 6 条 + 脚本/技能路径 + 当前会话/主机标识）。若 `CLAUDE_ENV_FILE` 非空，hook 追加 `export YANG_MH_SESSION_ID='<session_id>'`（UTF-8 无 BOM）供后续命令；CLI 来源身份按 `YANG_MH_SESSION_ID` → `CLAUDE_CODE_SESSION_ID` → `CLAUDE_SESSION_ID` 取第一个非空。
+- `UserPromptSubmit` 只输出一行提醒，不读取/回显 prompt 原文；`PreToolUse` 只对 Bash/PowerShell 的重型命令形态返回 `permissionDecision=deny` 并给出 `coordinate --repo "<cwd>" --command "<command>" --execute` 提示；含 `multi_host`、`--version`/`--help`、`YANG_MH_BYPASS=1`（cmd/PowerShell/行内前缀）则放行。`YANG_MULTI_HOST_PASSIVE=off`（或 `0`/`false`）时 hook 直接退出 0 不注入。
+- 离线 hook 测试覆盖 SessionStart 上下文与 `CLAUDE_ENV_FILE` 会话标识写入、UserPromptSubmit 不回显 prompt、PreToolUse 对重型命令拒绝与各类放行、非法 JSON/被动关闭/平台占位与 `hooks/hooks.json` 结构；未在真实 Claude Code 插件会话中实测 hook 注入与重型命令拦截（插件需重新加载）。
+- 本机资源池条目（`kind=local`）由 `Get-MhLocalHostEntry` 构造，复用本机 Argus 或 `orca diagnostics memory` 回退；`orca host list` 失败时仍返回本机条目并带 `inventoryWarnings=["orca_unavailable"]`。本地 `dispatch` 记录 `mode=local`、`host=local`，不创建远端 worktree、不要求 Orca；`cleanup` 跳过 `mode=local`。
+- 委派防回环：来源身份记录字段与 `<worktree gitdir>/mh-delegation.json` 是离线 mock 测试覆盖；真实双机中未运行新的复用窗口回执/跨机 ping-pong 演练。
 
 ## Argus 接入
 
@@ -104,12 +113,14 @@ orca worktree rm [--environment <env>] --worktree path:<abs> [--force] [--delete
 - Argus 本机 stdio 概览、远端经由 Orca 终端 stdio（文件重定向方案）、远端新 Claude 窗口中调用 Argus MCP（`get_overview` 返回可用内存/CPU）；
 - 远端 PowerShell 终端执行 cargo 编译/测试、读回结果与清理（含一次完整 `dispatch --execute --require-config` 成功与校准入库）；
 - 手工 Handoff 回执：必须内嵌明确 `orchestration reply` 步骤，否则只终端打印并 `check --wait` 超时；带步骤时可收到 ACK；
-- 离线测试覆盖本脚本的 CLI/route/guard/preflight/dispatch plan/batch plan/handoff plan/sessions/calibration/cleanup 预览与执行闸门/自动清理及平台 stub（见 `tests/suites/multi_host.sh`）；
+- 离线测试覆盖本脚本的 CLI/route/guard/preflight/dispatch plan/batch plan/handoff plan/sessions/calibration/cleanup 预览与执行闸门/自动清理、被动 hooks（SessionStart/UserPromptSubmit/PreToolUse 与 hooks.json）、`coordinate` 路由、本机执行路径与 `mode=local`、委派上下文防回环、handoff `target=auto` 与登记窗口复用检测、batch `target=auto` 及平台 stub（见 `tests/suites/multi_host.sh`）；
 - 清理相关的 Orca 只读探针：`worktree list`、`terminal list`、`agent list`、`worker-list/show` 字段；`cleanup --execute` 的真实删除操作尚未在真机执行（仅 mock 覆盖）。
 
 未自动覆盖 / 边界：
 
 - macOS / Linux 执行（本期不支持；入口为 stub）；本地与远端 Orca 新版本可能改变参数；
+- 真实 Claude Code 插件会话中被动 hook 的加载与 PreToolUse 拦截（仅离线执行 hook 脚本与 JSON 结构测试，未在插件重启后的真实会话中验证）；
+- 真实双机中 `handoff --target auto` + 登记窗口复用的 ACK 回环、真实远端 `dispatch`/`batch` worker 的委派标记写入（离线 mock 覆盖选择/阻断与标记写入路径，未真机演练新复用流程）；
 - 真实批量 `batch --execute` 全体 worker 的端到端（已实现调用与本地 mock 计划，测试未真正启动远端 worker）；
 - 真实网络抖动/证书/凭据过期等异常；遇到时以原始错误、`stateFile`、`worktreePath` 上报；
 - 真实敏感文件补全流程由用户操作，本脚本只负责阻塞通知，不接触密钥内容；

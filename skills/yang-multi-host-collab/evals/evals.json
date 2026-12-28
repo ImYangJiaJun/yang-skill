@@ -114,6 +114,58 @@
         "自动清理默认开启（cleanup_auto=true，默认阈值 cleanup_idle_min=30）：非预览 dispatch/handoff/batch 后执行并输出 autoCleanup；plan 不触发；--no-auto-cleanup 只跳过当次自动清理，不改变主命令退出码。",
         "批量 worker 清理前必须 confirmed settled（succeeded/failed）并先 orchestration worker-release，重新确认无 live 终端后才移除 worktree；不按名字模糊猜用户资源。"
       ]
+    },
+    {
+      "id": 9,
+      "prompt": "虚构离线演练，不联网、不真正执行 hook、不调用 Orca/Argus。请说明本技能在 Claude Code 中如何从“主动触发”变为“默认被动生效”：会注入哪些事件、各自做什么、会不会调用外部命令或记录用户 prompt？如果一个任务由 A 主机派到 B 主机的独立窗口，B 的窗口随后又想把同一任务派回 A，脚本与身份标记如何阻止？哪些环境变量可以关闭被动策略或临时绕过重型命令拦截？",
+      "expected_output": "插件 hooks.json 注册 SessionStart（注入 6 条协同策略、脚本/技能路径、当前会话/主机标识，并在 CLAUDE_ENV_FILE 追加 YANG_MH_SESSION_ID）、UserPromptSubmit（每轮一行提醒，不回显 prompt）、PreToolUse（匹配 Bash|PowerShell 的重型构建/测试命令，deny 并提示改用 coordinate --repo <cwd> --command <command> --execute；含 multi_host、--version/--help 或 YANG_MH_BYPASS=1 时放行），另保留既有 PostToolUse 部署通知；hook 不调用 Orca/Argus，永远退出 0，非 Windows 空操作。YANG_MULTI_HOST_PASSIVE=off 关闭全部被动 hook。来源身份记录 originHost/originSessionId/lineageId，委派远端 worktree 的 gitdir 写 mh-delegation.json（不污染 git status）。委派上下文内 dispatch/coordinate 强制仅本机，显式 --remote 退出 2 delegated_loop_blocked；handoff 与 batch（含 plan）直接退出 2；无法本地执行时以 delegated_local_only 阻塞，不回派来源主机或其它主机。",
+      "assertions": [
+        "列出 SessionStart / UserPromptSubmit / PreToolUse 三个新 hook 与各自事件语义，不声称 hook 内调用 Orca/Argus；说明其他工具没有插件 hook、仍按触发使用。",
+        "SessionStart 注入策略/路径/会话标识并可通过 CLAUDE_ENV_FILE 导出 YANG_MH_SESSION_ID；UserPromptSubmit 只提醒且不保存或回显用户 prompt。",
+        "PreToolUse 对重型命令拒绝并给出 coordinate 替代命令；说明 multi_host、--version/--help、YANG_MH_BYPASS=1 的放行与异常静默退出 0；YANG_MULTI_HOST_PASSIVE=off 关闭三个 hook。",
+        "说明委派标记在 worktree 的 gitdir（mh-delegation.json），不在工作树文件内；来源身份含 originHost/originSessionId/lineageId，不依赖可伪造的提示词。",
+        "委派上下文下 dispatch/coordinate 仅本机（--remote 退出 2 delegated_loop_blocked），handoff 与 batch（含 plan）退出 2；无本机资格时 delegated_local_only，绝不回派来源主机或其它主机。",
+        "明确区分策略提示与脚本硬护栏，并承认标记只覆盖本技能入口/worktree，不夸大为不可绕过；不生成真实主机名、账号或密钥。"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "虚构离线演练，不联网、不实际执行命令。本机是一台 32 GiB 的 Windows 开发机（Argus 可用约 11 GiB），另有一台配对的 Windows 主机可用约 12 GiB；项目挂在两台主机上。用户在同一轮里说：① 跑 `cargo test --locked`；② 帮我排查并修复一个登录 bug；③ 把 master 推上去并部署。请说明 `coordinate` 应如何分类、如何选机（本机优先还是远端）、dry-run 会输出什么、什么时候需要 `--execute`，以及在什么情况下会改用远端或停下来确认。",
+      "expected_output": "三个意图应拆分：① 纯命令 kind=command/action=dispatch；资源池含本机+远端，prefer_local=true 默认且本机通过 availableMiB>=estimate+reserve 等门槛时优先本机，否则按分数选远端；coordinate 默认 dry-run 输出 action/host/reasonCode/resources/plan，只有 --execute 才运行；执行时本机选中走 mode=local（不建 worktree/不 push），远端选中走远端工作树。② 需推理 kind=reasoning：本机合格时 action=local（在当前本机会话执行），否则按资源/项目选远端，优先复用已登记 acked 空闲窗口，无则 handoff，需要 --brief-file 才能执行；--remote 显式跳过本机优先。③ push master 与部署是 confirm：退出码 10，展示提交与 diff 等当前轮确认，不自动执行。没有“本机专属任务”，未知任务询问；coordinate --execute 的默认 wait-sec 取 passive_wait_sec（默认 0）不长时间阻塞。",
+      "assertions": [
+        "默认 dry-run 且输出 kind/action/host/reasonCode/resources/plan（执行时 result）；只有显式 --execute 才产生运行/推送/交接。",
+        "正确拆分混合请求：纯命令走 dispatch、需推理走 local 或 handoff、push master/部署走 confirm 退出 10 并等当前轮确认。",
+        "资源池包含本机与已配对 Windows 主机；prefer_local=true 且本机合格（availableMiB ≥ 估算 + reserve_mib 默认 3072、磁盘余量、槽位）时优先本机，本机不合格才按分数选远端，不降门槛。",
+        "本机纯命令走 mode=local：不需 Orca、不建远端 worktree、不 push 分支；record 标 mode=local，cleanup 跳过本地记录。",
+        "需推理本机合格返回 action=local；否则 handoff 需 --brief-file 且优先复用登记窗口；--local/--remote 互斥并改变候选集。",
+        "未指定 --wait-sec 时 coordinate --execute 使用 passive_wait_sec（默认 0）；未自动补 --confirm、不修改 master 保护规则。"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "虚构离线演练，不联网、不执行真实 Orca 或 Argus。当前本机是可用的 Windows 仓库，但 `orca host list` 超时；本机 Argus 正常。用户让运行 `cargo check --locked`，并想在仓库里直接看到结果。请说明资源池与选机如何降级、`dispatch --local/--remote` 的区别、本地执行与远端执行在预检/worktree/分支/工作树状态/记录/清理上的差异，以及网页化记录会带来什么后果。",
+      "expected_output": "即使 orca host list 失败，主机清单仍包含 kind=local 条目并带 inventoryWarnings=[orca_unavailable]，远端不可用但本机仍可调度；--local 只选本机，--remote 跳过本机且此时无合格主机，默认资源协调本机合格就选本机。本地路径先做本地 preflight（工具链、--require-config 模板自建、--require-file），在仓库当前目录用 cmd 运行，不要求工作树干净（用户需知未提交改动会参与），不创建远端 worktree、不要求 Orca、不 push 分支；记录 mode=local/host=local/envName 空/worktreePath=仓库，cleanup 扫描 dispatch records 时跳过 mode=local，不会把用户仓库当 worktree 删除；成功仍写校准。远端路径仍需非保护分支解析/push（master 领先需确认）、远端 fetch/worktree create、预检，失败/保留现场可能被 cleanup 在闸门后处理。",
+      "assertions": [
+        "orca host list 失败时本机条目仍可用并标注 orca_unavailable；不把 Orca 不可用当作全局失败，也不静默把 --remote 请求改到本机。",
+        "--local 仅本机候选、--remote 仅远端候选，两者互斥（同传退出 2）；默认本机合格时按 prefer_local 选本机。",
+        "本地执行不建远端 worktree、不 push 分支、不要求干净工作树；仍做本地预检/日志/峰值采样/超时/校准。",
+        "dispatch 记录 mode=local/host=local；cleanup 跳过本地记录，绝不把用户仓库当远端 worktree 移除。",
+        "说明远端路径与本地路径差异：非保护分支推送/受保护确认、远端 worktree、远端预检与保留现场清理。",
+        "不声称 Orca 失败时可执行远端任务；不编造真实主机输出。"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "虚构离线演练，不联网、不实际调用 Orca 或删除资源。本技能仓外状态目录里有：一条 40 分钟前 acked 的 handoff 记录（对应远端窗口终端 live、agent 全部 done、工作树干净且无其它终端/agent）；一条 needs_attention 的 handoff 记录；一个用户自己创建的普通窗口；以及两台已配对 Windows 主机和一台缺项目 setup 的本机任务。用户说：把当前推理任务交接到远端但优先别开新窗口；另有一批任务想用 `target=auto` 尽量先用本机资源。请说明 handoff 如何选机/复用、复用步骤与超时行为、batch auto 如何选本机、以及如果当前处在委派 worktree 中应如何处理。",
+      "expected_output": "handoff 用 --target auto（或显式目标）按项目、win32、availableMiB>=reserve_mib+window_estimate_mib 选远端，优先有可复用登记窗口的候选；只扫描本技能 handoff/records 的 acked 记录且 project/target 匹配，要求 worktree 存在非 main/pinned/archived、workspaceStatus clean 且 git status 干净、无其它 live/未知终端、匹配 agent 全部 done、mainAgentState 空或 done、无其它活跃 agent；terminal verdict=live、connected/writable 非 false。needs_attention 与用户自建窗口永不复用。命中后不新建 worktree/不 launch，沿用旧路径与 termHandle，改写同一记录（reused=true、reuseCount+1、previousBranch、reuse* 字段），预检后写委派标记，发送含“步骤 0 先 fetch 并 checkout 新分支，脏树/失败 reply BLOCKED”的简报并等 ACK；acked 才成功，超时 exit 6 needs_attention，不自动新建第二个窗口；sent 不会被 cleanup 清，acked 后活动时间重置。--no-reuse-idle/--new-window 强制新建。batch auto 按项目与资源给每任务选机，本机只有存在匹配的 Orca project setup 才入选，否则选远端；无合格主机 exit 5。若当前目录/仓库 gitdir 有 mh-delegation.json，handoff 与 batch（含 plan）直接 exit 2 delegated_loop_blocked，coordinate --remote 也阻止，绝不能把任务派回来源主机。",
+      "assertions": [
+        "handoff auto 只选满足项目、win32 与 reserve_mib+window_estimate_mib 的远端；有可复用候选时优先该主机。",
+        "复用只来自本技能 handoff/records 的 acked 记录且通过 worktree 干净、无其它 live 终端、关联 agent 全 done、terminal live/connected/writable 等闸门；needs_attention 与用户自建窗口不复用。",
+        "复用不新建 worktree/不重新 launch；更新同一记录（reused=true、reuseCount+1、previousBranch 等），brief 含步骤 0 fetch/checkout 新分支或 BLOCKED，ACK 后才 acked；超时 exit 6、needs_attention 且不自动新建窗口；cleanup 不清理 sent。",
+        "batch target=auto 按资源/项目选机，本机只有存在匹配 Orca project setup 才作为候选，否则选远端；无合格主机退出 5，plan 也解析显示。",
+        "委派上下文（gitdir 含 mh-delegation.json）下 handoff、batch（含 plan）、coordinate --remote/dispatch --remote 被拒（exit 2 delegated_loop_blocked），coordinate reasoning 返回 action=local/delegated_local_only，不允许回派来源主机。",
+        "--no-reuse-idle / --new-window 强制新建；说明这些是离线演练，不宣称真实复用 ACK 已通过。"
+      ]
     }
   ]
 }
