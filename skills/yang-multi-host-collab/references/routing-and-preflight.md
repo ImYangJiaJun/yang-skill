@@ -13,6 +13,7 @@
 | 5 | 其余无法判断 | `unknown` | `ask` | 暂停并问用户，不默认本机 |
 
 - `--repo` 会补充生态判断（`Cargo.toml` → rust，`package.json` → node，`go.mod` → go，`pom.xml`/`build.gradle` → java，`pyproject.toml` → python，`Dockerfile` → docker）；纯命令会从文本提取命令片段供参考。
+- 以上关键词只用于自然语言请求（`route --request` / `coordinate --request`）；`coordinate --command <命令>` 直接按纯命令 `command` 路由，只保留确认闸门（push master、部署/发布等）命中时升级为 `confirm`，命令文本或路径里的 `batch`/`修复` 等词不会把它改判为批量或推理；需要批量请显式 `--kind batch --tasks-file`。
 - 一次请求可能同时包含推理与执行（如“先改代码再部署”）：先拆分；需要推理的部分走 handoff，部署/发布停下确认，不要把整个请求当一个纯命令。
 - **不存在“本机专属任务”类别。** 远端主机是完整等价开发环境；测试配置缺失、依赖服务或数据库配置不构成留在本机的理由。未知任务要问用户或先出计划，发现环境差缺按下方预检处理。
 
@@ -35,7 +36,7 @@
 | `docker build` / `docker compose build` | docker | 4096 | 2048 |
 | 其他 | generic | 4096 | 2048 |
 
-`dispatch` 会先查仓外校准库（`repoKey` 为远端项目 `projectId`，`commandKey` 为规范化命令，含自动追加的 `-j`）；命中后用实测的 `estimatePeakMiB` 与 `targetMiB`。任务 JSON 的显式 `estimateMiB` 优先于校准与规则（标为 `explicit`）。不要手改校准文件；通过实际执行自动写入。
+`dispatch` 会先查仓外校准库（`repoKey` 为远端项目 `projectId`，`commandKey` 为去掉前导 `set`/`$env:`/`cd`/`VAR=` 等 shell 前缀并折叠空白后的核心命令，含自动追加的 `-j`；查找与保存两侧都会做同样归一化）；命中后用实测的 `estimatePeakMiB` 与 `targetMiB`。任务 JSON 的显式 `estimateMiB` 优先于校准与规则（标为 `explicit`）。不要手改校准文件；通过实际执行自动写入。
 
 ## 3. 环境预检
 

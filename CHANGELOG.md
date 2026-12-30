@@ -2,6 +2,16 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.8.1] - 2026-12-30
+
+### Fixed
+
+- 被动 `PreToolUse` 重型命令判定改为“先屏蔽非执行文本、再按命令起始位置匹配”：`multi_host_hook.ps1` 新增 `Get-MhHookCommandScan`，扫描命令时屏蔽单/双引号串、bash heredoc 正文、PowerShell here-string、注释与 `ssh`/`scp`/`sftp` 远端载荷，保留 `$(...)`、反引号与 `bash -c`/`sh -c`/`pwsh -Command`/`cmd /c` 载荷并把载荷开头当作新命令继续判定，再用原 `Get-HeavyCommandPattern` 匹配；修复 `grep "cargo build"`、`ssh ... 'docker buildx du'`、heredoc 中出现 `npm run` 等被误拦，以及 `bash -c "cargo test"` 这类引号内命令漏判；`YANG_MH_BYPASS=1` 改为词法级识别（行内前缀、`export`、与其他 env 赋值并列、`$env:YANG_MH_BYPASS = '1'` 均放行；值为 `0` 或仅在引号字符串内出现时不放行）。
+- `coordinate --command <命令>` 不再被命令文本或路径中的关键词二次分类：仅 `--request`（自然语言）走关键词路由；只传 `--command` 时除确认闸门（push master、部署/发布等）外一律按纯命令 `command` 路由，修复 worktree 路径含 `batch`（如 `multi-shop-batch`）被判成 `kind=batch`、`--execute` 报 `coordinate --kind batch --execute requires --tasks-file <json>` 的问题；`Get-MhRouteDecision` 的英文 `batch` 关键词收紧为词边界匹配。
+- 校准 `commandKey` 归一化：新增 `Get-MhCoreCommand`，校准查找/保存、写入的 `commandKey` 与 `Get-MhCommandProfile` 规则匹配都会先去掉前导 shell 前缀（`set "VAR=..." &&`、`set VAR=... &&`、`$env:VAR=...;`、`cd <dir> &&`、`VAR=value` / `export VAR=value`）并折叠空白；已有带 `set "CARGO_TARGET_DIR=..."` 前缀的旧条目与新命令可互相命中。
+- 文档同步：`references/passive-mode.md`、`references/platform-notes.md`、`SKILL.md`、`README.md`、`CLAUDE.md` 更新 hook 判定口径、`coordinate --command` 路由与校准键归一化说明。
+- 测试：`tests/suites/multi_host.sh` 新增 hook 屏蔽/放行与 bypass 变体（grep 引号、ssh 载荷、heredoc、export/多 env/`$env:` bypass、`bash -c` 载荷、`cd + CARGO_TARGET_DIR` 引号前缀、bypass 值为 0）、`coordinate --command` 含 `batch` 路径按 command 路由、带 `set`/`$env:` 前缀的校准键命中用例；原生测试 ps1 变体通过（multi_host 19 passed；validator 31、change_notification 29、gate_checks 4、skill_feedback 16），cmd 变体 multi_host 19 passed；`.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json` 版本升至 `1.8.1`。
+
 ## [1.8.0] - 2026-12-28
 
 ### Added

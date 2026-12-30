@@ -1,6 +1,6 @@
 {
   "name": "yang-skill",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "面向 yang-base 系项目的架构治理、业务需求澄清与部署变更通知，以及 Windows 多机协同任务分发（默认被动的插件 hooks、coordinate 本地优先资源协调、按 Argus 调度编译/测试、跨机 Handoff 与登记窗口复用/回执、批量编排、登记 worktree/会话清理、Git 护栏与会话身份防回环）：架构降熵与渐进治理（入口模式与治理强度 L0–L3、代际分流、单向依赖、可执行门禁、Worker 生命周期、OpenAPI 强类型契约），按提出人分发飞书确认问卷、回收答卷与核对决策的业务澄清流程，部署完成后用飞书 Card 2.0 向私聊/群聊通知已完成需求与已处理问题的变更通知流程（含幂等投递、水位与部署提醒 hook），以及基于本机 Orca 与各机 Argus 的多机任务协调、跨机交接、批量执行与仅清登记资源的 worktree/会话清理流程（一期仅 Windows）。",
   "author": {
     "name": "ImYangJiaJun"

@@ -8,12 +8,12 @@ Claude Code 插件启用本技能时会通过 `hooks/hooks.json` 自动注入被
 |---|---|---|
 | `SessionStart` | 注入常驻多机协同策略（6 条）、脚本入口与技能路径、当前会话/主机标识 | 若 stdin 的 `session_id` 非空且设置了 `CLAUDE_ENV_FILE`，追加 `export YANG_MH_SESSION_ID='<id>'`；不读取/记录对话内容，不调用 Orca/Argus |
 | `UserPromptSubmit` | 每轮追加一行提醒：先判断资源占用、本机优先、复用登记窗口、确认闸门不变 | 不回显/不保存用户 prompt，不调用外部命令 |
-| `PreToolUse`（matcher `Bash|PowerShell`） | 拦截疑似重型本地构建/测试命令，返回 `permissionDecision=deny` 并给出 `coordinate` 替代命令 | 仅规则匹配；含 `multi_host`、`--version`/`--help` 或 `YANG_MH_BYPASS=1` 时放行；解析失败/非 Windows 时静默放行 |
+| `PreToolUse`（matcher `Bash|PowerShell`） | 拦截命令起始位置的重型本地构建/测试命令，返回 `permissionDecision=deny` 并给出 `coordinate` 替代命令 | 先屏蔽引号串、heredoc/here-string、注释与 `ssh` 远端载荷，再按命令位匹配；含 `multi_host`、`--version`/`--help` 或设置 `YANG_MH_BYPASS=1` 时放行；解析失败/非 Windows 时静默放行 |
 | `PostToolUse`（仓库已有） | 部署完成通知提醒（`yang-change-notification`） | 与被动多机策略无关 |
 
 - 入口脚本：`scripts/multi_host_hook.sh`（跨平台分发；Windows/Git Bash 调用 `multi_host_hook.ps1`），平台占位为 `multi_host_hook.{cmd,core.sh,mac.sh,linux.sh}`。非 Windows 直接退出 0；所有 hook 路径始终退出 0，异常不影响主会话。
-- 关闭方式：`YANG_MULTI_HOST_PASSIVE=off`（也识别 `0` / `false`）关闭全部三个被动 hook。临时绕过单条重型命令拦截：命令前加 `YANG_MH_BYPASS=1`（cmd 用 `set YANG_MH_BYPASS=1 && ...`，PowerShell 用 `$env:YANG_MH_BYPASS=1; ...`）或直接把排障命令放进 `multi_host` 调用；不要用关闭策略来绕过 Git 确认闸门。
-- PreToolUse 匹配的“重型命令”包括常见 `cargo test/build/check/clippy/run/bench/install/doc`、包管理器 `run/test/build/install`、`tsc/vite/webpack/esbuild/jest/vitest/playwright/next/nuxt`、`go test/build/vet/run`、`dotnet build/test/run`、`mvn/gradle`、`pytest`、`docker build/compose build/up` 等。只匹配命令形态，不判断仓库是否有对应文件；被拒绝时改用：
+- 关闭方式：`YANG_MULTI_HOST_PASSIVE=off`（也识别 `0` / `false`）关闭全部三个被动 hook。临时绕过单条重型命令拦截：命令前加 `YANG_MH_BYPASS=1`（bash 也识别 `export YANG_MH_BYPASS=1` 或与其他 env 赋值并列，cmd 用 `set YANG_MH_BYPASS=1 && ...`，PowerShell 用 `$env:YANG_MH_BYPASS=1; ...`）或直接把排障命令放进 `multi_host` 调用；不要用关闭策略来绕过 Git 确认闸门。
+- PreToolUse 只把出现在命令起始位置（行首或 `;`/`&`/`|`/换行之后）的程序判为重型命令：引号内文本（如 `grep "cargo build"`）、heredoc 正文、注释与 `ssh`/`scp`/`sftp` 的远端载荷不算本地执行；`bash -c "..."`、`sh -c`、`pwsh -Command`、`powershell -Command`、`cmd /c` 的载荷按内部命令继续判定。匹配的“重型命令”包括常见 `cargo test/build/check/clippy/run/bench/install/doc`、包管理器 `run/test/build/install`、`tsc/vite/webpack/esbuild/jest/vitest/playwright/next/nuxt`、`go test/build/vet/run`、`dotnet build/test/run`、`mvn/gradle`、`pytest`、`docker build/compose build/up` 等。只匹配命令形态，不判断仓库是否有对应文件；被拒绝时改用：
   ```text
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<技能目录>\scripts\multi_host.ps1" coordinate --repo "<cwd>" --command "<原命令>" --execute
   ```
@@ -41,7 +41,7 @@ SessionStart 注入的 6 条规则与 `SKILL.md` 一致：
   [--no-reuse-idle | --new-window] [--execute] [--wait-sec <秒>]
 ```
 
-- `--repo` 必需且目录存在；`--request`、`--request-file`、`--command` 三选一。`--command` 直接当纯命令任务；有 `--request` 时用规则分类（与 `route` 同优先级），未知但带 `--command` 时按 command，否则按 local。
+- `--repo` 必需且目录存在；`--request`、`--request-file`、`--command` 三选一。只传 `--command` 时默认按纯命令 `command` 路由（命令/路径里的 `batch`、`修复` 等关键词不会把它改判为批量或推理；只有 push master、部署/发布等确认闸门会升级为 `confirm`）；有 `--request` 时用规则分类（与 `route` 同优先级），未知但带 `--command` 时按 command，否则按 local；需要批量时显式传 `--kind batch --tasks-file`。
 - `--kind`：`auto`（默认）按请求文本分类；可强制 `command` / `reasoning` / `batch` / `confirm` / `local`（别名 `pure-command`/`needs-reasoning`）。`--local` 与 `--remote` 互斥；`--local` 强制仅本机候选，`--remote` 跳过本机优先并按远端选机（handoff 也需 `--brief-file` 才能 `--execute`）。
 - 主要输出字段：`ok`、`command=coordinate`、`dryRun`、`kind`、`action`、`host`、`reasonCode`、`reasons`、`resources`、`commandText`、`plan`（dry-run）或 `result`（`--execute`）；其余透传字段见具体能力参考。
 - `action` 取值与去向：

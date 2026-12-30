@@ -472,11 +472,27 @@ EOF
     assert_json_eq "calibration source" "tasks[0].estimateSource" "calibration"
     assert_json_eq "calibration target estimate" "tasks[0].targetEstimateMiB" "1024"
     assert_json_eq "calibration required memory" "tasks[0].requiredAvailableMiB" "7168"
-
     run_tool multi_host calibration
     assert_exit "calibration summary exit" 0 "$RUN_EXIT"
     assert_contains "calibration path" "$RUN_OUT" "calibration.json"
     assert_contains "calibration entry" "$RUN_OUT" "4096"
+
+    # Lookup strips shell preludes (set / $env: / cd) from commandKey, including legacy wrapped entries.
+    cat > "$MH_STATE/calibration.json" <<'EOF'
+{"version":1,"entries":[{"repoKey":"git:mock.example/demo/repo","commandKey":"set \"CARGO_TARGET_DIR=C:/Users/x/AppData/Local/Temp/t\" && set \"CARGO_PROFILE_TEST_DEBUG=0\" && cargo test --locked -j 6","estimatePeakMiB":5120,"targetMiB":2048,"peakProcMiB":5000,"elapsedSec":42,"host":"host-better","measuredAt":"2026-12-27T00:00:00.0000000+08:00"}]}
+EOF
+    run_tool multi_host dispatch --repo "$MH_REPO" --project git:mock.example/demo/repo --command 'cargo test --locked' --probe-file "$MH_PROBE"
+    assert_exit "dispatch calibration prelude exit" 0 "$RUN_EXIT"
+    assert_json_eq "calibration prelude estimate" "tasks[0].estimateMiB" "5120"
+    assert_json_eq "calibration prelude source" "tasks[0].estimateSource" "calibration"
+
+    cat > "$MH_STATE/calibration.json" <<'EOF'
+{"version":1,"entries":[{"repoKey":"git:mock.example/demo/repo","commandKey":"$env:CARGO_TARGET_DIR='C:/x'; cargo test --locked -j 6","estimatePeakMiB":3072,"targetMiB":1024,"peakProcMiB":3000,"elapsedSec":20,"host":"host-better","measuredAt":"2026-12-27T00:00:00.0000000+08:00"}]}
+EOF
+    run_tool multi_host dispatch --repo "$MH_REPO" --project git:mock.example/demo/repo --command 'cargo test --locked' --probe-file "$MH_PROBE"
+    assert_exit "dispatch calibration env prelude exit" 0 "$RUN_EXIT"
+    assert_json_eq "calibration env prelude estimate" "tasks[0].estimateMiB" "3072"
+
 
     # Invalid inputs.
     run_tool multi_host dispatch --repo "$MH_REPO" --project git:mock.example/demo/repo --probe-file "$MH_PROBE"
@@ -849,6 +865,12 @@ EOF
     assert_json_eq "coordinate direct command action" "action" "dispatch"
     assert_json_eq "coordinate direct command normalized" "plan.tasks[0].command" "cargo check --locked -j 6"
 
+    run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --command 'cd /tmp/multi-shop-batch && cargo check --locked' --probe-file "$TEST_TMP/coord-probe.json"
+    assert_exit "coordinate batch path command exit" 0 "$RUN_EXIT"
+    assert_json_eq "coordinate batch path command kind" "kind" "command"
+    assert_json_eq "coordinate batch path command action" "action" "dispatch"
+    assert_json_eq "coordinate batch path command host" "host" "local"
+
     run_tool multi_host coordinate --repo "$MH_REPO" --project git:mock.example/demo/repo --request '帮我修复登录 bug' --probe-file "$TEST_TMP/coord-probe.json"
     assert_exit "coordinate reasoning local exit" 0 "$RUN_EXIT"
     assert_json_eq "coordinate reasoning kind" "kind" "reasoning"
@@ -1146,6 +1168,56 @@ EOF
         run_tool multi_host_hook
         assert_exit "pre hook allow $_allow_case exit" 0 "$RUN_EXIT"
         assert_eq "pre hook allow $_allow_case silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+    done
+
+    # Masked command-position detection: quoted / heredoc / ssh payloads and env-style bypass are allowed.
+    cat > "$TEST_TMP/hook-allow-grep.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"grep -n \"cargo build\" deploy/Dockerfile | head -5"},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-allow-ssh.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ssh -i ~/.ssh/k host 'docker buildx du'"},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-allow-heredoc.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"python - <<'PY'\nprint('npm run build')\nPY"},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-allow-export-bypass.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"export YANG_MH_BYPASS=1; cargo test --locked"},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-allow-env-bypass.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55431/demo YANG_MH_BYPASS=1 cargo test --locked"},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-allow-ps-env-bypass.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"$env:YANG_MH_BYPASS = '1'\ncargo test --locked"},"cwd":"C:/demo"}
+EOF
+    local _extra_allow _allow_idx=0
+    for _extra_allow in "$TEST_TMP/hook-allow-grep.json" "$TEST_TMP/hook-allow-ssh.json" "$TEST_TMP/hook-allow-heredoc.json" "$TEST_TMP/hook-allow-export-bypass.json" "$TEST_TMP/hook-allow-env-bypass.json" "$TEST_TMP/hook-allow-ps-env-bypass.json"; do
+        _allow_idx=$((_allow_idx + 1))
+        RUN_STDIN_FILE="$_extra_allow"
+        run_tool multi_host_hook
+        assert_exit "pre hook masked allow $_allow_idx exit" 0 "$RUN_EXIT"
+        assert_eq "pre hook masked allow $_allow_idx silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
+    done
+
+    cat > "$TEST_TMP/hook-deny-batchpath.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cd /tmp/multi-shop-batch && cargo check --locked"},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-deny-bashc.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"bash -c \"cargo test --locked\""},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-deny-envquoted.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cd \"C:/repo dir\" && CARGO_TARGET_DIR=\"C:/tmp/t\" cargo check"},"cwd":"C:/demo"}
+EOF
+    cat > "$TEST_TMP/hook-deny-ps-zero-bypass.json" <<'EOF'
+{"hook_event_name":"PreToolUse","tool_name":"PowerShell","tool_input":{"command":"$env:YANG_MH_BYPASS = '0'\ncargo test --locked"},"cwd":"C:/demo"}
+EOF
+    local _extra_deny _deny_idx=0
+    for _extra_deny in "$TEST_TMP/hook-deny-batchpath.json" "$TEST_TMP/hook-deny-bashc.json" "$TEST_TMP/hook-deny-envquoted.json" "$TEST_TMP/hook-deny-ps-zero-bypass.json"; do
+        _deny_idx=$((_deny_idx + 1))
+        RUN_STDIN_FILE="$_extra_deny"
+        run_tool multi_host_hook
+        assert_exit "pre hook masked deny $_deny_idx exit" 0 "$RUN_EXIT"
+        assert_json_eq "pre hook masked deny $_deny_idx event" "hookSpecificOutput.hookEventName" "PreToolUse"
+        assert_json_eq "pre hook masked deny $_deny_idx decision" "hookSpecificOutput.permissionDecision" "deny"
     done
 
     printf '%s\n' '{not valid json' > "$TEST_TMP/hook-bad.json"

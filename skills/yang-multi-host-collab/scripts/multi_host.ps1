@@ -185,6 +185,25 @@ function Get-MhNormalizedCommand {
     return ([regex]::Replace($Command.Trim(), '\s+', ' '))
 }
 
+function Get-MhCoreCommand {
+    param([string]$Command)
+    if ($null -eq $Command) { return '' }
+    $c = ([regex]::Replace($Command.Trim(), '\s+', ' '))
+    for ($k = 0; $k -lt 16; $k++) {
+        $before = $c
+        $c = [regex]::Replace($c, '(?i)^set\s+"[^"]*"\s*&&\s*', '')
+        $c = [regex]::Replace($c, '(?i)^set\s+[^"&;]+?\s*&&\s*', '')
+        $c = [regex]::Replace($c, '(?i)^\$env:[A-Za-z_][A-Za-z0-9_]*\s*=\s*"[^"]*"\s*;\s*', '')
+        $c = [regex]::Replace($c, '(?i)^\$env:[A-Za-z_][A-Za-z0-9_]*\s*=\s*''[^'']*''\s*;\s*', '')
+        $c = [regex]::Replace($c, '(?i)^\$env:[A-Za-z_][A-Za-z0-9_]*\s*=\s*[^;\s]+\s*;\s*', '')
+        $c = [regex]::Replace($c, '(?i)^cd\s+"[^"]*"\s*(?:&&|;)\s*', '')
+        $c = [regex]::Replace($c, '(?i)^cd\s+[^&;]+?\s*(?:&&|;)\s*', '')
+        $c = [regex]::Replace($c, '^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|''[^'']*''|\S+)\s+', '')
+        if ($c -eq $before) { break }
+    }
+    return ([regex]::Replace($c.Trim(), '\s+', ' '))
+}
+
 # ---------------------------------------------------------------------------
 # Process / external CLI invocation
 # ---------------------------------------------------------------------------
@@ -326,7 +345,7 @@ function Invoke-MhGit {
 function Get-MhCommandProfile {
     param([string]$Command, $Cfg = $null)
     $cmd = Get-MhNormalizedCommand $Command
-    $lc = $cmd.ToLowerInvariant()
+    $lc = (Get-MhCoreCommand $Command).ToLowerInvariant()
     $mem = 4096; $target = 2048; $eco = 'generic'; $kind = 'command'
     if ($lc -match '^cargo\s+test(\s|$)') {
         $eco = 'rust'; $kind = 'test'
@@ -395,7 +414,7 @@ function Get-MhRouteDecision {
     $kind = 'unknown'
     if ($lc -match '(?i)(\bdeploy\w*\b|\brelease\b|部署|上线|发布|git\s+push\b[^\r\n]*\bmaster\b|推送[^\r\n]*master|合并[^\r\n]*master\s*并推送)') {
         $kind = 'confirm'; $reason = 'confirmation_gate'
-    } elseif ($lc -match '(?i)(批量|多个任务|多个子任务|分别分发|并行分发|批量分发|batch)') {
+    } elseif ($lc -match '(?i)(批量|多个任务|多个子任务|分别分发|并行分发|批量分发|\bbatch\b)') {
         $kind = 'batch'; $reason = 'multiple_tasks_requested'
     } elseif ($lc -match '(?i)(修复|排查|实现|开发|重构|设计|优化|分析|改动|修改代码|新增功能|定位|\bfix\b|\bimplement\b|\brefactor\b|\bdebug\b|\bdesign\b|\binvestigate\b|\banalyze\b)') {
         $kind = 'needs-reasoning'; $reason = 'reasoning_verb'
@@ -1557,11 +1576,11 @@ function Find-MhCalibrationEntry {
     param([string]$RepoKey, [string]$CommandKey)
     if ([string]::IsNullOrWhiteSpace($RepoKey) -or [string]::IsNullOrWhiteSpace($CommandKey)) { return $null }
     $cal = Read-MhCalibration
-    $cmdKey = Get-MhNormalizedCommand $CommandKey
+    $cmdKey = Get-MhCoreCommand $CommandKey
     $found = $null
     foreach ($e in @(Get-MhArray (Get-MhProp $cal 'entries' @()))) {
         if ([string]::Equals([string](Get-MhProp $e 'repoKey' ''), $RepoKey, [System.StringComparison]::OrdinalIgnoreCase) -and
-            [string]::Equals((Get-MhNormalizedCommand ([string](Get-MhProp $e 'commandKey' ''))), $cmdKey, [System.StringComparison]::OrdinalIgnoreCase)) {
+            [string]::Equals((Get-MhCoreCommand ([string](Get-MhProp $e 'commandKey' ''))), $cmdKey, [System.StringComparison]::OrdinalIgnoreCase)) {
             $found = $e
         }
     }
@@ -1574,7 +1593,7 @@ function Save-MhCalibrationEntry {
     $kept = New-Object System.Collections.ArrayList
     foreach ($e in @(Get-MhArray (Get-MhProp $cal 'entries' @()))) {
         if ([string]::Equals([string](Get-MhProp $e 'repoKey' ''), [string]$Entry['repoKey'], [System.StringComparison]::OrdinalIgnoreCase) -and
-            [string]::Equals((Get-MhNormalizedCommand ([string](Get-MhProp $e 'commandKey' ''))), (Get-MhNormalizedCommand ([string]$Entry['commandKey'])), [System.StringComparison]::OrdinalIgnoreCase)) {
+            [string]::Equals((Get-MhCoreCommand ([string](Get-MhProp $e 'commandKey' ''))), (Get-MhCoreCommand ([string]$Entry['commandKey'])), [System.StringComparison]::OrdinalIgnoreCase)) {
             continue
         }
         [void]$kept.Add($e)
@@ -2726,7 +2745,7 @@ function Invoke-MhLocalDispatchExecution {
         if ($estimate -lt 512) { $estimate = 512 }
         $calEntry = [ordered]@{
             repoKey = $Meta.repoKey
-            commandKey = (Get-MhNormalizedCommand $Meta.command)
+            commandKey = (Get-MhCoreCommand $Meta.command)
             toolchain = [string](Get-MhProp $pre 'toolchain' '')
             ecosystem = [string](Get-MhProp $pre 'ecosystem' '')
             peakProcMiB = $peakProcMiB
@@ -2867,7 +2886,7 @@ function Invoke-MhDispatchTaskExecution {
         if ($estimate -lt 512) { $estimate = 512 }
         $calEntry = [ordered]@{
             repoKey = $Meta.repoKey
-            commandKey = (Get-MhNormalizedCommand $Meta.command)
+            commandKey = (Get-MhCoreCommand $Meta.command)
             toolchain = [string](Get-MhProp $pre 'toolchain' '')
             ecosystem = [string](Get-MhProp $pre 'ecosystem' '')
             peakProcMiB = $peakProcMiB
@@ -4576,6 +4595,9 @@ function Invoke-MhCoordinateCommand {
             if (-not [string]::IsNullOrWhiteSpace($commandText)) { $kind = 'command' }
             else { $kind = 'local'; $reasonCode = 'needs_classification' }
         }
+    }
+    if ([string]::IsNullOrWhiteSpace($requestText) -and -not [string]::IsNullOrWhiteSpace($commandText) -and $kind -ne 'confirm') {
+        $kind = 'command'
     }
     if ($kind -eq 'command' -and [string]::IsNullOrWhiteSpace($commandText)) {
         if ($null -eq $route) { $route = Get-MhRouteDecision -Request $requestText -RepoPath $repoPath -Cfg $Cfg }
