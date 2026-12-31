@@ -1,6 +1,6 @@
 # yang-skill
 
-个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，基于飞书问卷的业务需求澄清与确认流程，部署完成后的飞书 Card 2.0 变更通知流程，Windows 多机资源感知任务分发、跨机 Handoff 与批量编排流程，以及默认被动注入的跨项目开发习惯（`yang-dev-habits`）。
+个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，基于飞书问卷的业务需求澄清与确认流程，部署完成后的飞书 Card 2.0 变更通知流程、通过 Card 2.0 卡片向同事统一代发消息的通用流程，Windows 多机资源感知任务分发、跨机 Handoff 与批量编排流程，以及默认被动注入的跨项目开发习惯（`yang-dev-habits`）。
 
 一份仓库事实源，Claude Code / Codex / Gemini / Antigravity 等多套 Agent 工具都能直接拉取。
 
@@ -18,6 +18,8 @@
 | 「答卷回收后口径冲突、有人代答」「群回复里还有未决项，需要二次确认」 | `yang-business-clarification` |
 | 「部署完成后用 Card 2.0 通知改了哪些」「这次已完成需求和已处理问题发私聊/群聊」「不想每次重复说用 JSON 2.0 card」 | `yang-change-notification` |
 | 「每次 deploy 跑完自动提醒我问要不要发变更通知卡片、发给谁」 | `yang-change-notification`（Claude Code 插件 hook） |
+| 「给飞书同事发消息统一用 Card 2.0」「让接收方知道是 AI 代发不是本人手写」「口径确认/回复答疑/进度说明卡片」 | `yang-card-message` |
+| 「一句收到也要用卡片让对方看出是 agent 发的」「按某条消息回复卡片」「确认清单/待确认项发同事」 | `yang-card-message` |
 | 「这几台 Windows 开发机谁有空跑测试」「按 Argus 资源把 cargo test / 编译脚本分发出去」 | `yang-multi-host-collab`（`dispatch` / `status`） |
 | 「我要关机，把这边的任务交给另一台机器的新窗口继续」「跨机交接怎么确认对方收到」 | `yang-multi-host-collab`（`handoff` / `sessions`） |
 | 「多个需求有依赖、文件可能冲突，分批分到多台电脑跑」 | `yang-multi-host-collab`（`batch`） |
@@ -133,6 +135,25 @@
 - `evals/` — 13 条离线行为评测与 12 条触发边界查询夹具（尚未实测）。
 - `tests/` — 原生跨平台测试运行器 `tests/run.*` 与 `tests/suites/`，使用临时目录，不发送真实消息。
 
+### `yang-card-message`
+
+给飞书同事发消息的通用 Card 2.0 卡片代发：部署通知之外的正式消息（口径确认、回复答疑、进度说明、简短确认）统一走固定模板，让接收方明确看到消息由 AI 助手代发。核心内容：
+
+- **两个入口**：`draft` 为默认入口，只交付校验后的卡片预览、`content_hash` 与待确认目标；`send` 仅在本轮明确授权后向获准目标发送（私聊与群聊分别授权），不自动发送、不改业务数据。
+- **四类固定模板**：`confirm`（口径/待确认清单，橙色）、`reply`（回复答疑，蓝色）、`progress`（进度与结果，绿色）、`ack`（简短确认，浅蓝），payload 为普通 JSON（`kind`、`scope`、`title`、可选 `subtitle`/`intro`/`items`/`footnote`）；`scripts/render_card` 渲染并强制校验 Card 2.0（schema `"2.0"`、≤200 元素、≤30KB、占位符无残留、动态文本仅 `plain_text`、禁用 `lark_md`、`element_id` 唯一、疑似凭据扫描），自动隐藏空 `intro`/`footnote` 与未用 item 槽位。
+- **AI 代发标识强制**：标题固定加 `【AI 代发】` 前缀，底部固定输出「本消息由 AI 助手（Claude）通过工具自动代发，非本人手动发送。」；模板缺少标题前缀或代发说明时渲染失败，不允许手写卡片 JSON 或降级为纯文本/Card 1.0。
+- **投递与状态**：`scripts/card_state` 在仓库外私有目录维护投递记录与最近目标；确定性幂等键（`cm-` + 20 位 hex）、`check-duplicate`、`record --status pending/sent/failed/unknown`、`targets`。每次用 AskUserQuestion 确认目标并核实 `open_id`/`chat_id`，`--dry-run` 后实发一次（或 `messages-reply --message-id` 按消息回复），回读并按回执登记；已有 `sent` 不重发、`unknown` 先核对不换键盲重试。
+- **文件例外**：Card 2.0 没有文件组件且 `--content` 与 `--file` 互斥；需要交付文件时先发卡片（写明文件名与用途）再单独发 `--file` 消息（回复场景用 `messages-reply --file`），不把文件场景伪装成纯文本卡片。
+- **边界**：部署/上线变更通知继续用 `yang-change-notification`；逐题问卷澄清用 `yang-business-clarification`；不写需求表或业务数据、不代替业务验收。
+
+按需加载的参考文件、脚本与资产：
+
+- `references/card-delivery.md` — payload 字段与四类示例、渲染校验、目标确认与授权、幂等键/预演/发送/回读、`card_state` 命令、文件附件例外、更正与清理。
+- `assets/confirm-card.json`、`reply-card.json`、`progress-card.json`、`ack-card.json` — 四类固定 Card 2.0 模板（含 `【AI 代发】` 标题与代发说明）。
+- `scripts/render_card.*`、`scripts/card_state.*` — 原生平台脚本（`.ps1` / `.cmd` / `.mac.sh` / `.linux.sh`，共享 `.core.sh` / `.awk` 与 `lib/`），不依赖 Python/Perl/Node。
+- `evals/` — 5 条离线行为评测与 8 条触发边界查询夹具（尚未实测）。
+- `tests/suites/card_message.sh` — 原生跨平台测试（模板、渲染、校验、凭证扫描、状态账本与集成），使用临时目录，不发送真实消息。
+
 ## 安装
 
 ### Claude Code（推荐，一条命令）
@@ -160,7 +181,7 @@ python <skills 目录>/skill-installer/scripts/install-skill-from-github.py \
   --dest ~/.codex/skills
 ```
 
-`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification`、`skills/yang-change-notification`、`skills/yang-multi-host-collab` 或 `skills/yang-dev-habits`；需要全部技能时用 `sync-skills.cmd` / `sync-skills.ps1`（Windows）或 `sync-skills.mac.sh` / `sync-skills.linux.sh`（macOS/Linux）挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。`yang-multi-host-collab` 第一期仅支持 Windows 目标机与 Windows PowerShell 5.1/cmd 入口，需要本机已安装 Orca 并配对远端 Windows 主机（建议各机安装 Argus；不可用会回退并标注来源）。其被动生效与协调依赖根 `hooks/hooks.json` 的 Claude Code 插件 hooks，仅插件安装方式生效，更新插件副本后需重启 Claude Code；其它工具仍按技能描述触发。`yang-dev-habits` 的 SessionStart 习惯注入同样依赖根 `hooks/hooks.json` 的 Claude Code 插件 hook，仅插件安装方式生效，更新插件副本后需重启 Claude Code；其它工具仍按技能描述触发。
+`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification`、`skills/yang-change-notification`、`skills/yang-multi-host-collab`、`skills/yang-dev-habits` 或 `skills/yang-card-message`；需要全部技能时用 `sync-skills.cmd` / `sync-skills.ps1`（Windows）或 `sync-skills.mac.sh` / `sync-skills.linux.sh`（macOS/Linux）挂载 `skills/*`。飞书相关技能（`yang-business-clarification`、`yang-change-notification`、`yang-card-message`）实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。`yang-multi-host-collab` 第一期仅支持 Windows 目标机与 Windows PowerShell 5.1/cmd 入口，需要本机已安装 Orca 并配对远端 Windows 主机（建议各机安装 Argus；不可用会回退并标注来源）。其被动生效与协调依赖根 `hooks/hooks.json` 的 Claude Code 插件 hooks，仅插件安装方式生效，更新插件副本后需重启 Claude Code；其它工具仍按技能描述触发。`yang-dev-habits` 的 SessionStart 习惯注入同样依赖根 `hooks/hooks.json` 的 Claude Code 插件 hook，仅插件安装方式生效，更新插件副本后需重启 Claude Code；其它工具仍按技能描述触发。
 
 ### Gemini / Antigravity
 
@@ -208,7 +229,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh --help
 ```
 
 - `validate-skills --strict`（平台入口）：校验结构、frontmatter、本地 Markdown 链接、技能内 JSON 与插件清单一致性；`--strict` 把警告也视为失败。
-- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具、`yang-change-notification` 三个脚本、`yang-multi-host-collab` 的脚本与 mock Orca、`yang-dev-habits` 的 SessionStart hook（5 个平台变体）与 `hooks/hooks.json` 接线及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue；多机协同测试使用临时 `YANG_MULTI_HOST_HOME` 与假 Orca（`YANG_ORCA_CLI`）/离线主机夹具，不触发真实推送、远端终端、删除或 Argus，并以 mock 覆盖 cleanup 预览/执行闸门/批量 worker-release/自动清理、被动 hook 事件与 `coordinate` 路由、本机执行与委派防回环、登记窗口复用与 batch `target=auto`。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）；macOS/Linux 只验证多机脚本的平台占位返回。`yang-multi-host-collab` 脚本一期只支持 Windows，`.mac.sh`/`.linux.sh` 返回 `platform_unsupported`。
+- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具、`yang-change-notification` 三个脚本、`yang-card-message` 的 `render_card`/`card_state` 与模板集成、`yang-multi-host-collab` 的脚本与 mock Orca、`yang-dev-habits` 的 SessionStart hook（5 个平台变体）与 `hooks/hooks.json` 接线及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue；多机协同测试使用临时 `YANG_MULTI_HOST_HOME` 与假 Orca（`YANG_ORCA_CLI`）/离线主机夹具，不触发真实推送、远端终端、删除或 Argus，并以 mock 覆盖 cleanup 预览/执行闸门/批量 worker-release/自动清理、被动 hook 事件与 `coordinate` 路由、本机执行与委派防回环、登记窗口复用与 batch `target=auto`。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）；macOS/Linux 只验证多机脚本的平台占位返回。`yang-multi-host-collab` 脚本一期只支持 Windows，`.mac.sh`/`.linux.sh` 返回 `platform_unsupported`。
 - `gate_checks --self-test`（平台入口）：门禁参考函数的正反例自检（字面量扫描与剥离、`super::` 解析、SQL 迁移精确登记、违规身份棘轮等）。
 - `skill_feedback --help`（平台入口）：查看自反馈命令（`report` / `setup` / `flush` / `status` / `--dry-run`）；也可用 `status` 查看本地队列与授权状态，不会联网或写入目标项目。
 
@@ -216,7 +237,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh --help
 
 `skills/yang-system-architecture/evals/` 提供 5 条行为评测用例与 20 条触发边界查询夹具，但**尚未运行任何模型评测，也没有已测得的分数或结论**；手动执行协议见 `skills/yang-system-architecture/evals/README.md`。
 
-`skills/yang-business-clarification/evals/`、`skills/yang-change-notification/evals/` 与 `skills/yang-multi-host-collab/evals/` 提供离线行为评测与触发边界夹具，**同样尚未实测，不记录通过率或评分**。执行评测时禁止使用真实飞书、网络写入、真实账号、真实业务数据与生产链接；多机协同评测还禁止真实 Orca/Argus/远端终端、真实 push、部署或消息发送，只把 `prompt` 交给执行者，并分别做加载与不加载该技能的 with/without 对照，按预期输出与断言核对行为。
+`skills/yang-business-clarification/evals/`、`skills/yang-change-notification/evals/`、`skills/yang-card-message/evals/` 与 `skills/yang-multi-host-collab/evals/` 提供离线行为评测与触发边界夹具，**同样尚未实测，不记录通过率或评分**。执行评测时禁止使用真实飞书、网络写入、真实账号、真实业务数据与生产链接；多机协同评测还禁止真实 Orca/Argus/远端终端、真实 push、部署或消息发送，只把 `prompt` 交给执行者，并分别做加载与不加载该技能的 with/without 对照，按预期输出与断言核对行为。
 
 ## 自反馈与自我进化
 
@@ -258,6 +279,8 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh report --dry-
 - `evals/` 夹具尚未实测，在真实运行并记录结果前不得填写通过率或评分；业务澄清评测必须禁用真实资源，只把 `prompt` 交给执行者并分别做加载/不加载技能的对照。
 - `yang-business-clarification` 的文档、模板与夹具只使用虚构脱敏样例，不写真实业务案例、账号或生产链接；实际连接飞书需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿，外部写入须获本轮明确授权且默认不代填、不代验收。
 - `yang-change-notification` 同样只用虚构脱敏样例，不写入真实表链接、账号、令牌或聊天原文；私有状态与临时 payload/卡片只放仓库外目录；测试与 CI 禁止发送真实消息。插件 hook 配置在仓库根 `hooks/hooks.json`，不在技能校验扫描范围内，改动时由 `tests/suites/change_notification.sh` 校验路径、matcher、超时与脚本行为；hook 只提醒、不发送，且仅 Claude Code 生效。
+
+- `yang-card-message` 同样只用虚构脱敏样例，不写入真实联系人/群 ID、聊天原文、账号或令牌；状态账本与临时 payload/卡片放仓库外（默认 `%LOCALAPPDATA%\yang-skill\card-message\` 或 `$XDG_STATE_HOME/yang-skill/card-message/`，`YANG_CARD_MESSAGE_HOME` 可覆盖）；测试与 CI 禁止发送真实消息。新增模板或渲染逻辑时必须保留 `【AI 代发】` 标题前缀与「非本人手动发送」说明的强制校验；文件附件保持「卡片 + 单独 `--file` 消息」例外，不引入纯文本降级；部署通知与问卷仍分别归 `yang-change-notification` 与 `yang-business-clarification`。
 - `yang-multi-host-collab` 的场景数据与状态（队列、校准、调度记录、Handoff 记录、批量状态、配置）只放仓库外 `YANG_MULTI_HOST_HOME`（默认 `%LOCALAPPDATA%\yang-skill\multi-host\`）；文档、评测与测试不使用真实主机名/IP、账号、密钥或生产链接，测试用 `mock.example` 与 mock Orca/离线主机夹具；真实执行前遵循 Git 护栏（master 仅本地 commit/merge 自动，push master、部署/发布等必须在用户当前轮确认后执行，禁止 master force/reset/delete）。`cleanup` 只清本技能登记且确认不再使用的 worktree 与会话窗口（默认空闲 30 分钟、`cleanup_auto` 默认开启），永远保留分支、不带 `--force`、不碰用户自建资源或 Orca 全局清理规则。
 
 - `yang-dev-habits` 只注入 SessionStart 策略文本、不做工具拦截（`YANG_DEV_HABITS_PASSIVE=off` 可关闭）；其习惯来自近期会话归纳，是默认工作方式，项目 `AGENTS.md`/`CLAUDE.md` 与用户当轮明确指令优先；项目特定习惯（飞书需求表回写、card2 通知等）不得写进该技能的全局规则。`hooks/hooks.json` 的 `SessionStart` 顺序保持 `yang-multi-host-collab` 在前、`yang-dev-habits` 在后，测试断言依赖该顺序。

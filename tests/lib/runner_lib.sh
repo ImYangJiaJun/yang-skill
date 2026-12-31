@@ -493,6 +493,12 @@ run_tool() {
         deploy_notify_hook)
             run_tool_base "$YANG_TEST_REPO/skills/yang-change-notification/scripts/deploy_notify_hook" "$@"
             ;;
+        card_render)
+            run_tool_base "$YANG_TEST_REPO/skills/yang-card-message/scripts/render_card" "$@"
+            ;;
+        card_state)
+            run_tool_base "$YANG_TEST_REPO/skills/yang-card-message/scripts/card_state" "$@"
+            ;;
         validate_skills|validate-skills)
             run_tool_base "$YANG_TEST_REPO/scripts/validate-skills" "$@"
             ;;

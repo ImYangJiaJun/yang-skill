@@ -1,0 +1,147 @@
+{
+  "schema": "2.0",
+  "config": {
+    "update_multi": true,
+    "width_mode": "default",
+    "summary": {
+      "content": "【AI 代发】{{title}}"
+    }
+  },
+  "header": {
+    "title": {
+      "tag": "plain_text",
+      "content": "【AI 代发】{{title}}"
+    },
+    "subtitle": {
+      "tag": "plain_text",
+      "content": "{{subtitle}}"
+    },
+    "template": "orange"
+  },
+  "body": {
+    "direction": "vertical",
+    "padding": "12px 12px 20px 12px",
+    "elements": [
+      {
+        "tag": "div",
+        "element_id": "intro",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{intro}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "items_heading",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "heading-4",
+          "content": "待确认项"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_1",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_1}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_2",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_2}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_3",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_3}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_4",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_4}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_5",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_5}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_6",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_6}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_7",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_7}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_8",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_8}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_9",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_9}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "item_10",
+        "text": {
+          "tag": "plain_text",
+          "content": "{{item_10}}"
+        }
+      },
+      {
+        "tag": "div",
+        "element_id": "footnote",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "notation",
+          "text_color": "grey",
+          "content": "{{footnote}}"
+        }
+      },
+      {
+        "tag": "hr"
+      },
+      {
+        "tag": "div",
+        "element_id": "sender_note",
+        "text": {
+          "tag": "plain_text",
+          "text_size": "notation",
+          "text_color": "grey",
+          "content": "本消息由 AI 助手（Claude）通过工具自动代发，非本人手动发送。"
+        }
+      }
+    ]
+  }
+}

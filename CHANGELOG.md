@@ -2,6 +2,21 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.10.0] - 2026-12-30
+
+### Added
+
+- 新增 `yang-card-message` 技能：面向 agent 给飞书同事发送的通用消息（部署/上线完成通知除外），统一用固定 Card 2.0 模板代发，让接收方明确识别消息由 AI 助手代发。入口 `draft`（默认，仅交付校验后的预览与 `content_hash`）与 `send`（仅本轮明确授权后向获准目标发送；私聊与群聊分别授权）。四类模板 `assets/confirm-card.json`（口径/待确认清单）、`reply-card.json`（回复答疑）、`progress-card.json`（进度与结果）、`ack-card.json`（简短确认，需非空 `intro`）：标题强制 `【AI 代发】` 前缀、底部固定「本消息由 AI 助手（Claude）通过工具自动代发，非本人手动发送。」说明；`render_card`（`.ps1`/`.cmd`/`.mac.sh`/`.linux.sh`，共享 `.core.sh`/`.awk`/`lib/`，零 Python/Perl/Node 依赖）按 payload `kind` 渲染并校验（schema `"2.0"`、≤200 元素、≤30KB、占位符无残留、动态文本仅 `plain_text`、禁 `lark_md`、`element_id` 唯一合法、疑似凭据扫描、空 `intro`/`footnote` 与未用 item 槽位自动隐藏），拒绝缺少标题前缀或代发说明的模板。
+- `scripts/card_state` 平台脚本：仓库外私有 TSV 状态账本（默认 `%LOCALAPPDATA%\yang-skill\card-message\state.tsv` 或 `$XDG_STATE_HOME/yang-skill/card-message/state.tsv`，`YANG_CARD_MESSAGE_HOME` 可覆盖），提供 `key`（由 kind + content_hash + 目标生成 `cm-<20hex>` 确定性幂等键）、`check-duplicate`、`record`（`pending/sent/failed/unknown`，`sent` 必须带 `--message-id`）、`targets`（最近去重目标，`--limit` 1–50）。
+- 文档与夹具：`SKILL.md`、`references/card-delivery.md`（payload 字段与示例、渲染校验、目标确认与授权、幂等/预演/发送/回读状态流、`messages-reply --message-id` 按消息回复、`messages.patch` 更正、清理，以及 Card 2.0 无法携带文件时的「卡片 + 单独 `--file` 消息」例外）；`evals/`（5 条离线行为评测 + 8 条触发边界查询，尚未实测）；`tests/suites/card_message.sh`（模板结构、四类渲染与空槽隐藏、stdout/stdin/CLI、payload 校验、凭据扫描、模板守卫、状态账本与集成）并注册 `card_render`/`card_state` 工具与默认套件 `card_message`；`README.md`、`CLAUDE.md` 与用户全局 `CLAUDE.md` 增加「给飞书同事发消息一律使用 Card 2.0 代发」规则与例外说明。
+- `.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json`：版本升至 `1.10.0`，描述与关键词补充 `yang-card-message`。
+- 验证：`validate-skills --strict` 通过（6 个技能、0 error / 0 warning）；`card_message` 五个平台变体（ps1/cmd/core/mac/linux）各 9 passed（合计 45）；全量原生测试 `501 passed, 0 failed`（含 `card_message`、`change_notification`、`validator`、`gate_checks`、`skill_feedback`、`multi_host`、`dev_habits` 五个变体）；Windows PowerShell 5.1 语法解析通过。
+
+### Notes
+
+- Card 2.0 没有文件/附件组件，且 `--content` 与 `--file` 互斥、`--attachment` 仅适用于 `post` 消息：文件交付采用「卡片说明 + 单独 `--file` 消息（或 `messages-reply --file`）」，不把文件场景伪装成纯文本。
+- 边界：部署/上线变更通知继续用 `yang-change-notification`（固定模板 + `record_id` 水位）；逐题问卷澄清/追问继续用 `yang-business-clarification`。
+
 ## [1.9.0] - 2026-12-30
 
 ### Added

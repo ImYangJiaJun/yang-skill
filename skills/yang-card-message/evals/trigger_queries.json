@@ -1,0 +1,13 @@
+{
+  "skill": "yang-card-message",
+  "queries": [
+    {"query": "帮我用卡片问一下王明这两条口径确认，先给我看预览别发。", "should_trigger": true, "language": "zh", "note": "口径确认卡片代发，属于本技能。"},
+    {"query": "回复李丽刚才那个问题，用 Card 2.0 卡片说明原因，先确认再发。", "should_trigger": true, "language": "zh", "note": "回复答疑卡片，属于本技能。"},
+    {"query": "修复好了，用卡片告诉王明已经补推完成。", "should_trigger": true, "language": "zh", "note": "进度/结果说明卡片，属于本技能。"},
+    {"query": "给李丽回一句收到，也要卡片，让她知道是 AI 代发的。", "should_trigger": true, "language": "zh", "note": "简短确认 ack 且强调 AI 代发标识，属于本技能。"},
+    {"query": "这次部署完成的需求和已处理的问题，整理成卡片发到项目群。", "should_trigger": false, "language": "zh", "note": "部署完成变更通知属于 yang-change-notification。"},
+    {"query": "给王明发一份业务确认问卷，按题号回收他的答复。", "should_trigger": false, "language": "zh", "note": "逐题问卷与答卷回收属于 yang-business-clarification。"},
+    {"query": "这个 bug 帮我定位一下是哪行代码。", "should_trigger": false, "language": "zh", "note": "代码排查，与飞书消息发送无关。"},
+    {"query": "把 xlsx 报告作为附件发给王明，不用卡片。", "should_trigger": false, "language": "zh", "note": "纯文件发送且明确不用卡片时不是本技能的主流程；若需卡片说明文件用途才会触发本技能。"}
+  ]
+}
