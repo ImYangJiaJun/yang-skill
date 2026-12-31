@@ -2,6 +2,14 @@
 
 本仓库变更记录，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.9.0] - 2026-12-30
+
+### Added
+
+- 新增 `yang-dev-habits` 技能：把用户最近 30 天（2026-11-30 ~ 12-30）Claude Code 会话原话归纳出的跨项目开发习惯固化为默认被动策略（来源约 1150 条去重用户消息，证据回查原文）。`SKILL.md` 列出十组默认习惯（先只读调研→方案/影响面/落点清单→用户确认再动手；每需求独立 worktree、合并前拉最新 master、合并后验收才部署、重要方案多轮对抗性复核；修根因并全量排查同类问题；按批次提交与部署确认；生产数据备份/隔离演练/逐行 diff 与待拍板项；对外消息先草稿并注明由 agent 发送；清理前列清单、会话日志与临时产物不入 git；子代理/Workflow 按难度选性价比模型并防止重复处理；浏览器实测、部署后线上核对、主动汇报与 HTML 原型）；明确项目 `AGENTS.md`/`CLAUDE.md` 与用户当轮指令优先、项目特定习惯留在各项目文档。`references/dev-habits.md` 展开细则、典型工作流与项目特定边界。
+- 被动注入：根 `hooks/hooks.json` 的 `SessionStart` 新增第二条 handler（排在多机协同之后）调用 `skills/yang-dev-habits/scripts/dev_habits_hook.sh`（Windows/Git Bash → `dev_habits_hook.ps1`/`.cmd`，macOS/Linux → `.mac.sh`/`.linux.sh` + 共享 `.core.sh`），会话启动时注入精简习惯与 `SKILL.md`/`references/dev-habits.md` 路径；只响应 `SessionStart`，非法输入/其它事件静默并永远退出 0；`YANG_DEV_HABITS_PASSIVE=off`（或 `0`/`false`）关闭；不拦截工具、不调用 Orca/Argus。
+- 测试与文档：新增 `tests/suites/dev_habits.sh`（hook 注入内容、非 SessionStart/非法 JSON/被动关闭静默、dispatcher 与 `hooks.json` 结构与顺序）、`tests/lib/runner_lib.sh` 注册 `dev_habits_hook`、`tests/run.core.sh` 默认套件加入 `dev_habits`、`tests/suites/multi_host.sh` 的 `SessionStart` handler 数更新为 2；CI Windows PowerShell 5.1 解析列表加入 `dev_habits_hook.ps1`；`README.md`、`CLAUDE.md` 同步；`.claude-plugin/plugin.json` 与 `.claude-plugin/marketplace.json` 版本升至 `1.9.0`。验证：`validate-skills --strict` 通过（5 个技能、0 error/0 warning）；`dev_habits` 5 个变体各 3 passed（合计 15）；`multi_host` ps1/cmd 各 19 passed（合计 38）；`change_notification` ps1 29 passed。
+
 ## [1.8.1] - 2026-12-30
 
 ### Fixed

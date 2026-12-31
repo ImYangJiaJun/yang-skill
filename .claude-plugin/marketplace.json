@@ -1,13 +1,13 @@
 {
   "name": "yang-skill",
-  "description": "yang-skill 官方插件市场：面向 yang-base 系项目的架构降熵、可执行门禁、Worker 生命周期与 OpenAPI 强类型契约规范，按提出人分发飞书确认问卷、回收答卷与核对决策的业务需求澄清流程，部署完成后用飞书 Card 2.0 通知已完成需求与已处理问题的变更通知流程，以及基于 Orca 与 Argus 的 Windows 多机被动协同（会话身份防回环、coordinate 本地优先协调、资源分发、跨机 Handoff 与登记窗口复用、批量编排、登记 worktree/会话清理）流程。",
+  "description": "yang-skill 官方插件市场：面向 yang-base 系项目的架构降熵、可执行门禁、Worker 生命周期与 OpenAPI 强类型契约规范，按提出人分发飞书确认问卷、回收答卷与核对决策的业务需求澄清流程，部署完成后用飞书 Card 2.0 通知已完成需求与已处理问题的变更通知流程，以及基于 Orca 与 Argus 的 Windows 多机被动协同（会话身份防回环、coordinate 本地优先协调、资源分发、跨机 Handoff 与登记窗口复用、批量编排、登记 worktree/会话清理）流程，默认注入的跨项目开发习惯（yang-dev-habits）。",
   "owner": {
     "name": "ImYangJiaJun"
   },
   "plugins": [
     {
       "name": "yang-skill",
-      "version": "1.8.1",
+      "version": "1.9.0",
       "source": "./",
       "description": "yang-base 系项目（yang-base / yang-db / yang-runtime）的架构降熵、可执行门禁、Worker 生命周期与 OpenAPI 强类型契约规范，按提出人分发飞书确认问卷、回收答卷及核对决策的业务需求澄清技能，部署完成后用飞书 Card 2.0 通知本次已完成需求与已处理问题的变更通知技能（含部署提醒 hook），以及多台 Windows 主机间默认被动生效（插件 hooks）、coordinate 本地优先协调、按 Argus 资源分发任务、跨机 Handoff 与登记窗口复用、批量编排、会话身份防回环并清理本技能创建且不再使用资源的多机协同技能（一期仅 Windows）"
     }

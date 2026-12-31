@@ -1,6 +1,6 @@
 # yang-skill
 
-个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，基于飞书问卷的业务需求澄清与确认流程，部署完成后的飞书 Card 2.0 变更通知流程，以及 Windows 多机资源感知任务分发、跨机 Handoff 与批量编排流程。
+个人 Agent 技能库：面向 `yang-base` / `yang-db` / `yang-runtime` 系项目（含 MySQL、PostgreSQL 存量库，React 与 Vue 3 前端）的架构治理规范，基于飞书问卷的业务需求澄清与确认流程，部署完成后的飞书 Card 2.0 变更通知流程，Windows 多机资源感知任务分发、跨机 Handoff 与批量编排流程，以及默认被动注入的跨项目开发习惯（`yang-dev-habits`）。
 
 一份仓库事实源，Claude Code / Codex / Gemini / Antigravity 等多套 Agent 工具都能直接拉取。
 
@@ -25,6 +25,10 @@
 | 「master 能不能自动推」「部署前要停一下确认」「临时分支能不能自动删」 | `yang-multi-host-collab`（`guard` 与 Git 护栏） |
 | 「每次都要手动说才启用多机协同」「帮我自动判断本机还是远端、资源够不够」 | `yang-multi-host-collab`（被动 hooks + `coordinate` 本地优先） |
 | 「优先复用之前登记的远端窗口，别新开」「A 派给 B 的任务别被 B 又派回 A」 | `yang-multi-host-collab`（登记窗口复用 + 会话身份 / `delegated_loop_blocked`） |
+| 「改代码要不要新建 worktree」「合并前先拉 master、验收后才部署」 | `yang-dev-habits` |
+| 「先调研给方案再动手」「没确认前不要改代码」 | `yang-dev-habits` |
+| 「改生产数据前要做什么」「对外发消息先草稿」「清理前先列清单」 | `yang-dev-habits` |
+| 「怎么让每个会话自动按我的开发习惯来」 | `yang-dev-habits`（Claude Code 插件 SessionStart hook） |
 
 ## 技能列表
 
@@ -90,6 +94,26 @@
 - `evals/` — 13 条离线行为评测与 28 条触发边界查询夹具（尚未实测）。
 - 设计页 `docs/multi-host-collab-design.html` — 离线可开的设计与流程图（含实测基线与排期）。
 
+### `yang-dev-habits`
+
+跨项目开发习惯，由根 `hooks/hooks.json` 的 `SessionStart` hook 在每次会话默认注入（与 `yang-multi-host-collab` 的被动策略并列；只注入规则文本，不做工具拦截）。来自对最近 30 天 Claude Code 会话中用户原话的归纳。核心内容：
+
+- **先调研给方案再动手**：只读调研→定位根因→方案（影响面、可选/推荐项、逐条验收标准；大范围改动先列落点清单）→用户确认后才改代码；阻塞项编号逐条问，问前先自审。
+- **每需求独立 worktree**：默认新建独立 worktree 开发与测试（强关联需求可共用）；仅在用户明确要求或一句话级小改时直接改主工作区。
+- **合并与验收**：合并前拉最新 master 解冲突并重跑测试；合并后在 master 上逐条验收/跑门禁才部署；重要方案或批量交付前至少三轮对抗性复核，小改不必；用户要求加速时可简化非关键测试但不能省关键正确性校验。
+- **根治与全量排查**：修根因同时全量排查同类问题一并根治，优先通用抽象/统一规则而非单点补丁。
+- **提交与部署**：按批次提交，commit 写清改了什么/为什么/关键决策；push master 与部署须用户当前轮明确确认（与 `yang-multi-host-collab` 的 Git 护栏一致）。
+- **生产数据与数据库安全**：只读评估影响面、备份、隔离库演练、分批 dry-run、逐行 diff 核对；是否重算历史数据列为待拍板项；写操作默认只读并按授权清单二次确认。
+- **对外消息与清理**：对外消息/问卷/跨代理提示词先草稿给用户审核、注明由 agent 发送；业务口径先问用户再问业务；清理前列可删清单、只清范围明确的、不碰在用/他人/其它项目；会话日志与临时产物不入 git。
+- **编排与汇报**：复杂/批量任务优先子代理或 Workflow 并发并按复杂度选性价比模型，主对话统一调度重资源任务；同一问题只由一个会话/worktree 负责；界面改动用浏览器逐按钮实测，部署后核对线上，长任务主动汇报。
+- **边界**：项目 `AGENTS.md`/`CLAUDE.md` 与用户当轮明确指令优先；飞书需求表回写、card2 通知等项目特定习惯留在各项目文档，不写进全局。
+
+按需加载的参考文件与脚本：
+
+- `references/dev-habits.md` — 十组习惯的完整展开、典型工作流与「不应套用到其它项目」的项目特定习惯边界。
+- `scripts/dev_habits_hook.{sh,ps1,cmd,core.sh,mac.sh,linux.sh}` — SessionStart hook 跨平台入口（Windows PowerShell、Git Bash 分发、macOS/Linux POSIX 共享 `.core.sh`）；`YANG_DEV_HABITS_PASSIVE=off`（或 `0`/`false`）关闭注入。
+- `tests/suites/dev_habits.sh` — hook 注入/静默/关闭、分发入口与 `hooks.json` 结构测试。
+
 ### `yang-change-notification`
 
 部署完成后的飞书 Card 2.0 变更通知：用固定模板与脚本消除每次格式不一致，也不用每次都交代“用 JSON 2.0 card”。核心内容：
@@ -136,7 +160,7 @@ python <skills 目录>/skill-installer/scripts/install-skill-from-github.py \
   --dest ~/.codex/skills
 ```
 
-`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification`、`skills/yang-change-notification` 或 `skills/yang-multi-host-collab`；需要全部技能时用 `sync-skills.cmd` / `sync-skills.ps1`（Windows）或 `sync-skills.mac.sh` / `sync-skills.linux.sh`（macOS/Linux）挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。`yang-multi-host-collab` 第一期仅支持 Windows 目标机与 Windows PowerShell 5.1/cmd 入口，需要本机已安装 Orca 并配对远端 Windows 主机（建议各机安装 Argus；不可用会回退并标注来源）。其被动生效与协调依赖根 `hooks/hooks.json` 的 Claude Code 插件 hooks，仅插件安装方式生效，更新插件副本后需重启 Claude Code；其它工具仍按技能描述触发。
+`skill-installer` 一次只安装一个技能：安装其他技能时把 `--path` 换为 `skills/yang-business-clarification`、`skills/yang-change-notification`、`skills/yang-multi-host-collab` 或 `skills/yang-dev-habits`；需要全部技能时用 `sync-skills.cmd` / `sync-skills.ps1`（Windows）或 `sync-skills.mac.sh` / `sync-skills.linux.sh`（macOS/Linux）挂载 `skills/*`。两个飞书技能实际连接飞书还需本机 `lark-cli` 与对应权限，缺少时可离线完成分析、草稿与卡片渲染；`yang-change-notification` 的插件 hook 只在 Claude Code 插件方式下生效，其它工具仅使用技能与脚本。`yang-multi-host-collab` 第一期仅支持 Windows 目标机与 Windows PowerShell 5.1/cmd 入口，需要本机已安装 Orca 并配对远端 Windows 主机（建议各机安装 Argus；不可用会回退并标注来源）。其被动生效与协调依赖根 `hooks/hooks.json` 的 Claude Code 插件 hooks，仅插件安装方式生效，更新插件副本后需重启 Claude Code；其它工具仍按技能描述触发。`yang-dev-habits` 的 SessionStart 习惯注入同样依赖根 `hooks/hooks.json` 的 Claude Code 插件 hook，仅插件安装方式生效，更新插件副本后需重启 Claude Code；其它工具仍按技能描述触发。
 
 ### Gemini / Antigravity
 
@@ -184,7 +208,7 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh --help
 ```
 
 - `validate-skills --strict`（平台入口）：校验结构、frontmatter、本地 Markdown 链接、技能内 JSON 与插件清单一致性；`--strict` 把警告也视为失败。
-- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具、`yang-change-notification` 三个脚本、`yang-multi-host-collab` 的脚本与 mock Orca、`hooks/hooks.json` 及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue；多机协同测试使用临时 `YANG_MULTI_HOST_HOME` 与假 Orca（`YANG_ORCA_CLI`）/离线主机夹具，不触发真实推送、远端终端、删除或 Argus，并以 mock 覆盖 cleanup 预览/执行闸门/批量 worker-release/自动清理、被动 hook 事件与 `coordinate` 路由、本机执行与委派防回环、登记窗口复用与 batch `target=auto`。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）；macOS/Linux 只验证多机脚本的平台占位返回。`yang-multi-host-collab` 脚本一期只支持 Windows，`.mac.sh`/`.linux.sh` 返回 `platform_unsupported`。
+- `tests/run`（平台入口）：原生测试运行器，覆盖验证器、门禁参考实现、反馈工具、`yang-change-notification` 三个脚本、`yang-multi-host-collab` 的脚本与 mock Orca、`yang-dev-habits` 的 SessionStart hook（5 个平台变体）与 `hooks/hooks.json` 接线及仓库集成；反馈测试使用临时目录与假 `gh`，通知测试使用临时状态目录与 hook 标记目录，不发送真实消息、不创建真实 issue；多机协同测试使用临时 `YANG_MULTI_HOST_HOME` 与假 Orca（`YANG_ORCA_CLI`）/离线主机夹具，不触发真实推送、远端终端、删除或 Argus，并以 mock 覆盖 cleanup 预览/执行闸门/批量 worker-release/自动清理、被动 hook 事件与 `coordinate` 路由、本机执行与委派防回环、登记窗口复用与 batch `target=auto`。Windows 上 `tests\run.cmd` / `run.ps1` 需要 Git Bash（脚本会同时验证 `.ps1` 与 `.cmd` 入口）；macOS/Linux 只验证多机脚本的平台占位返回。`yang-multi-host-collab` 脚本一期只支持 Windows，`.mac.sh`/`.linux.sh` 返回 `platform_unsupported`。
 - `gate_checks --self-test`（平台入口）：门禁参考函数的正反例自检（字面量扫描与剥离、`super::` 解析、SQL 迁移精确登记、违规身份棘轮等）。
 - `skill_feedback --help`（平台入口）：查看自反馈命令（`report` / `setup` / `flush` / `status` / `--dry-run`）；也可用 `status` 查看本地队列与授权状态，不会联网或写入目标项目。
 
@@ -235,6 +259,8 @@ sh skills/yang-system-architecture/scripts/skill_feedback.linux.sh report --dry-
 - `yang-business-clarification` 的文档、模板与夹具只使用虚构脱敏样例，不写真实业务案例、账号或生产链接；实际连接飞书需本机 `lark-cli` 与对应权限，缺少时可离线完成分析与草稿，外部写入须获本轮明确授权且默认不代填、不代验收。
 - `yang-change-notification` 同样只用虚构脱敏样例，不写入真实表链接、账号、令牌或聊天原文；私有状态与临时 payload/卡片只放仓库外目录；测试与 CI 禁止发送真实消息。插件 hook 配置在仓库根 `hooks/hooks.json`，不在技能校验扫描范围内，改动时由 `tests/suites/change_notification.sh` 校验路径、matcher、超时与脚本行为；hook 只提醒、不发送，且仅 Claude Code 生效。
 - `yang-multi-host-collab` 的场景数据与状态（队列、校准、调度记录、Handoff 记录、批量状态、配置）只放仓库外 `YANG_MULTI_HOST_HOME`（默认 `%LOCALAPPDATA%\yang-skill\multi-host\`）；文档、评测与测试不使用真实主机名/IP、账号、密钥或生产链接，测试用 `mock.example` 与 mock Orca/离线主机夹具；真实执行前遵循 Git 护栏（master 仅本地 commit/merge 自动，push master、部署/发布等必须在用户当前轮确认后执行，禁止 master force/reset/delete）。`cleanup` 只清本技能登记且确认不再使用的 worktree 与会话窗口（默认空闲 30 分钟、`cleanup_auto` 默认开启），永远保留分支、不带 `--force`、不碰用户自建资源或 Orca 全局清理规则。
+
+- `yang-dev-habits` 只注入 SessionStart 策略文本、不做工具拦截（`YANG_DEV_HABITS_PASSIVE=off` 可关闭）；其习惯来自近期会话归纳，是默认工作方式，项目 `AGENTS.md`/`CLAUDE.md` 与用户当轮明确指令优先；项目特定习惯（飞书需求表回写、card2 通知等）不得写进该技能的全局规则。`hooks/hooks.json` 的 `SessionStart` 顺序保持 `yang-multi-host-collab` 在前、`yang-dev-habits` 在后，测试断言依赖该顺序。
 
 ## 许可
 

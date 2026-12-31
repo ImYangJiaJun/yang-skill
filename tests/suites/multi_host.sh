@@ -1255,7 +1255,7 @@ EOF
     assert_eq "hook linux stub silent" "" "$(printf '%s' "$RUN_OUT" | tr -d '[:space:]')"
 
     local _hooks="$YANG_TEST_REPO/hooks/hooks.json"
-    assert_json_len "hooks SessionStart handlers" "hooks.SessionStart" "1" "$_hooks"
+    assert_json_len "hooks SessionStart handlers" "hooks.SessionStart" "2" "$_hooks"
     assert_json_eq "hooks SessionStart timeout" "hooks.SessionStart[0].hooks[0].timeout" "10" "$_hooks"
     assert_json_missing "hooks SessionStart no matcher" "hooks.SessionStart[0].matcher" "$_hooks"
     assert_json_eq "hooks SessionStart command path" "hooks.SessionStart[0].hooks[0].command" 'sh "${CLAUDE_PLUGIN_ROOT}/skills/yang-multi-host-collab/scripts/multi_host_hook.sh"' "$_hooks"

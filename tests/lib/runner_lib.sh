@@ -508,6 +508,9 @@ run_tool() {
         multi_host_hook|multi-host-hook)
             run_tool_base "$YANG_TEST_REPO/skills/yang-multi-host-collab/scripts/multi_host_hook" "$@"
             ;;
+        dev_habits_hook|dev-habits-hook)
+            run_tool_base "$YANG_TEST_REPO/skills/yang-dev-habits/scripts/dev_habits_hook" "$@"
+            ;;
         *)
             _run_missing "unknown tool $_rt_name"
             return 127
